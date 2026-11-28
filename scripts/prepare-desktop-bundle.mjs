@@ -1,6 +1,7 @@
-// Prepares desktop/resources/{app,node} for a zero-build, self-contained
-// Tauri desktop release (Windows installer/portable & Linux AppImage/deb).
-import { chmodSync, cpSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+// Prepares desktop/resources/app for a zero-build, self-contained Electron
+// desktop release (Windows installer/portable & Linux AppImage/deb/tar.gz).
+// Electron ships its own Node.js runtime, so no separate Node binary is bundled.
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,12 +17,9 @@ if (!existsSync(path.join(standaloneDir, "server.js"))) {
 
 const resourcesRoot = path.join(root, "desktop", "resources");
 const appDest = path.join(resourcesRoot, "app");
-const nodeDest = path.join(resourcesRoot, "node");
 
 rmSync(appDest, { recursive: true, force: true });
-rmSync(nodeDest, { recursive: true, force: true });
 mkdirSync(appDest, { recursive: true });
-mkdirSync(nodeDest, { recursive: true });
 
 console.log("-> Copying Next.js standalone server into desktop/resources/app...");
 cpSync(standaloneDir, appDest, { recursive: true });
@@ -47,6 +45,7 @@ for (const pkg of ["playwright", "playwright-core"]) {
     cpSync(src, dest, { recursive: true });
   }
 }
+
 const scriptsDest = path.join(appDest, "scripts");
 mkdirSync(scriptsDest, { recursive: true });
 for (const scriptName of ["install-browsers.sh", "install-browsers.ps1"]) {
@@ -60,13 +59,9 @@ for (const scriptName of ["install-browsers.sh", "install-browsers.ps1"]) {
   }
 }
 
-const nodeBinName = process.platform === "win32" ? "node.exe" : "node";
-const bundledNode = path.join(nodeDest, nodeBinName);
-console.log(`-> Bundling Node.js runtime (${process.version}) into desktop/resources/node/${nodeBinName}...`);
-cpSync(process.execPath, bundledNode);
-if (process.platform !== "win32") {
-  chmodSync(bundledNode, 0o755);
+// Never duplicate Electron binaries or build tools inside the bundled server.
+for (const excluded of ["electron", "electron-builder"]) {
+  rmSync(path.join(appDest, "node_modules", excluded), { recursive: true, force: true });
 }
 
-const sizeMb = (statSync(bundledNode).size / (1024 * 1024)).toFixed(1);
-console.log(`Desktop bundle ready (Node runtime: ${sizeMb} MB).`);
+console.log("Desktop bundle ready in desktop/resources/app (uses Electron's built-in Node runtime).");

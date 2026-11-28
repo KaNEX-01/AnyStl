@@ -30,8 +30,8 @@
 
 Download the latest release from [GitHub Releases](https://github.com/KaNEX-01/AnyStl/releases) — opens in a native window with no terminal, no Node.js install, and no build step:
 
-- **Windows:** run `AnyStl_*_x64-setup.exe` (installs to your **Start Menu** & **Desktop**, no admin rights needed) or unzip `AnyStl-windows-x64-portable.zip` and launch `AnyStl.exe`.
-- **Linux:** install `AnyStl_*_amd64.deb` (adds **AnyStl** to your **App Launcher** / application menu), run `AnyStl_*_amd64.AppImage`, or extract `AnyStl-linux-x64-portable.tar.gz`.
+- **Windows:** run `AnyStl_*_x64-setup.exe` (installs to your **Start Menu** & **Desktop**, no admin rights needed) or unzip `AnyStl_*_x64.zip` and launch `AnyStl.exe`.
+- **Linux:** install `AnyStl_*_x64.deb` (adds **AnyStl** to your **App Launcher** / application menu), run `AnyStl_*_x64.AppImage`, or extract `AnyStl_*_x64.tar.gz`.
 
 ### Install App Launcher from Source
 
@@ -40,8 +40,9 @@ git clone https://github.com/KaNEX-01/AnyStl.git
 cd AnyStl
 ```
 
-- **Linux App Launcher (`.desktop` entry + `~/.local/bin/anystl`):** `npm run desktop:install-linux` *(requires Rust & `webkit2gtk-4.1`)*
+- **Linux App Launcher (`.desktop` entry + `~/.local/bin/anystl`):** `npm run desktop:install-linux` *(requires Node.js 20+)*
 - **Windows App Launcher (Start Menu & Desktop shortcut):** `powershell -ExecutionPolicy Bypass -File desktop\install-windows.ps1 -DesktopShortcut`
+- **Run Desktop App directly from source:** `npm install && npm run desktop:start`
 - **Browser only (no desktop build):** run `start.cmd` (Windows) or `./start.sh` (Linux/macOS, Node.js 20+) → opens `http://localhost:3000`.
 
 ## Supported Sources
@@ -69,9 +70,10 @@ Copy `.env.example` to `.env.local` and set only what you need, then restart Any
 | `CULTS3D_USERNAME` + `CULTS3D_API_KEY` | Enable direct Cults3D GraphQL search |
 | `TRACEPARTS_*` | Enable authorized TraceParts catalog search (see `.env.example`) |
 | `ANYSTL_NO_BROWSER=1` | Run in fast API/HTTP-only mode without launching Chromium |
+| `ANYSTL_SCRAPER_ENGINE` | `auto` (default), `electron` (hidden BrowserWindow bridge), or `playwright` |
 | `SEARXNG_URL` | Use a local SearXNG JSON endpoint as fallback for browser-scraped sites |
 
-**Linux note:** TurboSquid and Free3D require a virtual display (`Xvfb`, e.g. `sudo apt install xvfb` or `sudo pacman -S xorg-server-xvfb`); without it they are skipped and offered as external links.
+**Desktop vs. browser-only note:** The Electron desktop app uses a built-in hidden `BrowserWindow` scraper bridge for headful sites (TurboSquid, Free3D) and as a zero-download fallback on machines without Chrome/Edge/Chromium. When running in browser-only CLI mode (`./start.sh`) on Linux, TurboSquid and Free3D require `Xvfb` (`sudo apt install xvfb` or `sudo pacman -S xorg-server-xvfb`).
 
 </details>
 
@@ -89,4 +91,4 @@ npm run build && npm run smoke             # End-to-end live smoke test
 
 ---
 
-Built with **Next.js 16**, **React 19**, **TypeScript**, **Tailwind CSS 4**, **Playwright**, and **Tauri v2**.
+Built with **Next.js 16**, **React 19**, **TypeScript**, **Tailwind CSS 4**, **Playwright**, and **Electron**.

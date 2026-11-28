@@ -1,8 +1,23 @@
 import { existsSync } from "node:fs";
 import { chromium, Browser, BrowserContext, Page } from "playwright";
+import { getElectronContext, hasElectronBridge } from "./electronBrowser";
 
 let browserInstance: Browser | null = null;
 let contextInstance: BrowserContext | null = null;
+let playwrightUnavailable = false;
+
+function scraperEngine(): "auto" | "electron" | "playwright" {
+  const raw = process.env.ANYSTL_SCRAPER_ENGINE?.trim().toLowerCase();
+  if (raw === "electron" || raw === "playwright") return raw;
+  return "auto";
+}
+
+/** True when a headful (visible or hidden Electron) browser backend is available. */
+export function hasHeadfulBrowser(): boolean {
+  const engine = scraperEngine();
+  if (engine === "playwright") return Boolean(process.env.ANYSTL_XVFB_DISPLAY);
+  return hasElectronBridge() || Boolean(process.env.ANYSTL_XVFB_DISPLAY);
+}
 
 const LAUNCH_ARGS = [
   "--no-sandbox",
@@ -99,11 +114,16 @@ let headfulBrowser: Browser | null = null;
 let headfulContext: BrowserContext | null = null;
 
 /**
- * A regular, visible Chromium for sites whose bot check (DataDome) rejects
- * headless browsers. It runs on the invisible Xvfb display the launcher
- * starts, so nothing shows up on screen. Unavailable without Xvfb.
+ * A regular, non-headless Chromium for sites whose bot check (DataDome) rejects
+ * headless browsers. In Electron desktop mode, uses the hidden BrowserWindow
+ * bridge (works on Windows, Linux, and macOS without Xvfb). Otherwise runs on
+ * the invisible Xvfb display started by the CLI launcher.
  */
 export async function getHeadfulContext(): Promise<BrowserContext> {
+  const engine = scraperEngine();
+  if (engine !== "playwright" && hasElectronBridge()) {
+    return getElectronContext();
+  }
   const display = process.env.ANYSTL_XVFB_DISPLAY;
   if (!display) {
     throw new Error("needs a virtual display (install Xvfb, e.g. the xorg-server-xvfb package)");
@@ -129,11 +149,28 @@ export async function getHeadfulContext(): Promise<BrowserContext> {
 /**
  * One long-lived context shared by all scrapes, so cookies from passed bot
  * checks (e.g. Cloudflare clearance) carry over to later searches.
+ * Falls back automatically to Electron's hidden BrowserWindow bridge when
+ * Playwright/system Chrome is unavailable (or when ANYSTL_SCRAPER_ENGINE=electron).
  */
 export async function getSharedContext(): Promise<BrowserContext> {
-  const browser = await getBrowser();
-  contextInstance ??= await createStealthContext(browser);
-  return contextInstance;
+  const engine = scraperEngine();
+  if (engine === "electron" && hasElectronBridge()) {
+    return getElectronContext();
+  }
+  if (engine !== "playwright" && playwrightUnavailable && hasElectronBridge()) {
+    return getElectronContext();
+  }
+  try {
+    const browser = await getBrowser();
+    contextInstance ??= await createStealthContext(browser);
+    return contextInstance;
+  } catch (err) {
+    if (engine !== "playwright" && hasElectronBridge()) {
+      playwrightUnavailable = true;
+      return getElectronContext();
+    }
+    throw err;
+  }
 }
 
 // Interstitial titles: Cloudflare, generic checks, Yeggi, and DataDome (which

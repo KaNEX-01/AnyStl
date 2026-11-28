@@ -1,5 +1,5 @@
 import { Page } from "playwright";
-import { getHeadfulContext, getSharedContext, warmUp } from "../browser";
+import { getHeadfulContext, getSharedContext, hasHeadfulBrowser, warmUp } from "../browser";
 import { FeaturedResponse, FeaturedSection, HealthCheckEvent, ModelResult, Platform, SiteCheck } from "../types";
 import { recordOutcome, siteHealth } from "../health";
 import { sortByScore } from "../scoring";
@@ -362,8 +362,8 @@ export function warmUpSources(): Promise<void> {
     SOURCES.flatMap((s) => (s.warmupUrl && !!s.headful === headful ? [s.warmupUrl] : []));
   warmedUp ??= Promise.all([
     getSharedContext().then((context) => warmUp(urls(false), context)),
-    // Only when a virtual display exists; otherwise those sources are skipped.
-    process.env.ANYSTL_XVFB_DISPLAY ? getHeadfulContext().then((context) => warmUp(urls(true), context)) : null,
+    // Only when a headful browser (Electron bridge or Xvfb) exists; otherwise those sources are skipped.
+    hasHeadfulBrowser() ? getHeadfulContext().then((context) => warmUp(urls(true), context)) : null,
     // Builds (or loads from disk) the MyMiniFactory model index.
     getMyMiniFactoryIndex(),
   ]).then(() => {}).catch((err) => {

@@ -1,6 +1,9 @@
 {
   "name": "anystl",
   "version": "0.2.2",
+  "description": "Local 3D model meta-search across 22+ printing, CAD, and 3D asset libraries.",
+  "author": "KaNEX-01",
+  "main": "desktop/main.cjs",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -8,8 +11,10 @@
     "start": "next start",
     "lint": "eslint",
     "smoke": "node scripts/smoke.mjs",
+    "desktop:start": "electron .",
+    "desktop:dev": "ANYSTL_DEV=1 electron .",
     "desktop:prepare-bundle": "node scripts/prepare-desktop-bundle.mjs",
-    "desktop:build": "cargo build --manifest-path desktop/Cargo.toml --release",
+    "desktop:build": "npm run build && npm run desktop:prepare-bundle && electron-builder --config desktop/electron-builder.yml --publish never",
     "desktop:install-linux": "bash desktop/install-linux.sh",
     "desktop:install-windows": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/install-windows.ps1"
   },
@@ -24,6 +29,8 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",

@@ -120,6 +120,10 @@
         e.classList.add("visible");
       }
     };
+    if (window.anystlDesktop) {
+      window.anystlDesktop.onStatus(window.__anystlStatus);
+      window.anystlDesktop.onError(window.__anystlError);
+    }
   </script>
 </body>
 </html>

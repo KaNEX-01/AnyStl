@@ -26,10 +26,8 @@ yarn-error.log*
 .vercel
 
 # desktop launcher build output
-/desktop/target/
-/desktop/gen/
 /desktop/resources/app/
-/desktop/resources/node/
+/dist-release/
 
 # typescript
 *.tsbuildinfo

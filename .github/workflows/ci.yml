@@ -34,6 +34,12 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check Electron desktop scripts
+        run: |
+          node --check desktop/main.cjs
+          node --check desktop/preload.cjs
+          node --check desktop/scraperBridge.cjs
+
       - name: Offline API and metadata tests
         run: bash scripts/test-apis.sh
 
@@ -42,32 +48,3 @@ jobs:
 
       - name: Production build
         run: npm run build
-
-  desktop-check:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-latest]
-
-    runs-on: ${{ matrix.os }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Cargo dependencies
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: desktop
-
-      - name: Install Linux WebKitGTK dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Check Tauri desktop launcher
-        run: cargo check --manifest-path desktop/Cargo.toml

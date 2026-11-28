@@ -1,0 +1,63 @@
+appId: com.anystl.desktop
+productName: AnyStl
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+directories:
+  output: dist-release
+files:
+  - desktop/main.cjs
+  - desktop/preload.cjs
+  - desktop/scraperBridge.cjs
+  - desktop/ui/**/*
+  - desktop/icons/**/*
+  - "!node_modules/**/*"
+  - "!**/*.map"
+extraResources:
+  - from: desktop/resources/app
+    to: app
+    filter:
+      - "**/*"
+  - from: desktop/resources/app/node_modules
+    to: app/node_modules
+    filter:
+      - "**/*"
+linux:
+  executableName: anystl
+  category: Graphics
+  icon: desktop/icons/128x128@2x.png
+  desktop:
+    entry:
+      Name: AnyStl
+      Comment: 3D model meta-search across 22+ libraries
+      StartupWMClass: anystl
+      Categories: Graphics;3DGraphics;Utility;
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+    - target: tar.gz
+      arch:
+        - x64
+  artifactName: "${productName}_${version}_${arch}.${ext}"
+win:
+  icon: desktop/icons/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  artifactName: "${productName}_${version}_${arch}.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AnyStl
+  artifactName: "${productName}_${version}_${arch}-setup.${ext}"
