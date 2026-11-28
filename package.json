@@ -1,6 +1,6 @@
 {
   "name": "anystl",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Local 3D model meta-search across 22+ printing, CAD, and 3D asset libraries.",
   "author": "KaNEX-01",
   "main": "desktop/main.cjs",
