@@ -6,7 +6,7 @@ const http = require("node:http");
 
 const PARTITION = "persist:anystl-scraper";
 const MAX_IDLE_WINDOWS = 2;
-const MAX_ACTIVE_WINDOWS = 6;
+const MAX_ACTIVE_WINDOWS = 8;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
 function buildCleanUserAgent() {
@@ -67,6 +67,47 @@ function sendJson(res, status, data) {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Runs webContents.executeJavaScript with a hard timeout and aborts early if
+ * the main frame navigates away or is destroyed (matching Playwright's
+ * "Execution context was destroyed" behavior instead of hanging forever).
+ */
+function safeExecuteJs(wc, code, timeoutMs = 8_000) {
+  if (!wc || wc.isDestroyed()) {
+    return Promise.reject(new Error("Page closed"));
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (err, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      wc.removeListener("did-start-navigation", onNav);
+      wc.removeListener("destroyed", onDestroyed);
+      if (err) reject(err);
+      else resolve(value);
+    };
+
+    const onNav = (_event, _url, _isInPlace, isMainFrame) => {
+      if (isMainFrame) {
+        finish(new Error("Execution context was destroyed by navigation"));
+      }
+    };
+    const onDestroyed = () => finish(new Error("Page closed"));
+    const timer = setTimeout(() => {
+      finish(new Error(`executeJavaScript timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    wc.on("did-start-navigation", onNav);
+    wc.once("destroyed", onDestroyed);
+
+    wc.executeJavaScript(code, true).then(
+      (val) => finish(null, val),
+      (err) => finish(err),
+    );
+  });
 }
 
 function normalizeResourceType(electronType) {
@@ -158,7 +199,13 @@ async function startScraperBridge() {
     while (idleWindows.length > 0) {
       const candidate = idleWindows.pop();
       if (candidate && !candidate.isDestroyed()) {
-        return candidate;
+        if (candidate.__resetPromise) {
+          await candidate.__resetPromise.catch(() => {});
+          candidate.__resetPromise = null;
+        }
+        if (!candidate.isDestroyed()) {
+          return candidate;
+        }
       }
     }
     return createScraperWindow(userAgent);
@@ -172,7 +219,10 @@ async function startScraperBridge() {
       } catch {}
       return;
     }
-    win.loadURL("about:blank").catch(() => {});
+    try {
+      win.webContents.stop();
+    } catch {}
+    win.__resetPromise = win.loadURL("about:blank").catch(() => {});
     idleWindows.push(win);
   }
 
@@ -201,6 +251,10 @@ async function startScraperBridge() {
     }
 
     const wc = entry.win.webContents;
+    try {
+      wc.stop();
+    } catch {}
+
     const targetEvent =
       waitUntil === "load"
         ? "did-finish-load"
@@ -210,10 +264,19 @@ async function startScraperBridge() {
 
     await new Promise((resolve, reject) => {
       let settled = false;
+      let started = false;
+
+      const isTargetPage = () => {
+        if (!started) return false;
+        const cur = wc.getURL() || "";
+        return cur !== "" && cur !== "about:blank" && !cur.startsWith("chrome-error://");
+      };
+
       const done = (err) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        wc.removeListener("did-start-navigation", onStartNav);
         wc.removeListener("did-navigate", onCommit);
         wc.removeListener("dom-ready", onDomReady);
         wc.removeListener("did-finish-load", onFinishLoad);
@@ -223,15 +286,25 @@ async function startScraperBridge() {
         else resolve();
       };
 
+      const onStartNav = (_event, navUrl, isInPlace, isMainFrame) => {
+        if (isMainFrame && !isInPlace && navUrl && navUrl !== "about:blank") {
+          started = true;
+        }
+      };
       const onCommit = () => {
-        if (targetEvent === "did-navigate") done();
+        if (targetEvent === "did-navigate" && isTargetPage()) done();
       };
       const onDomReady = () => {
-        if (targetEvent === "dom-ready" || targetEvent === "did-navigate") done();
+        if ((targetEvent === "dom-ready" || targetEvent === "did-navigate") && isTargetPage()) {
+          done();
+        }
       };
-      const onFinishLoad = () => done();
-      const onFailLoad = (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+      const onFinishLoad = () => {
+        if (isTargetPage()) done();
+      };
+      const onFailLoad = (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
         if (!isMainFrame) return;
+        if (!started && (!validatedURL || validatedURL === "about:blank")) return;
         // ERR_ABORTED (-3) happens normally on redirects or interstitial challenges.
         if (errorCode === -3) return;
         done(new Error(`Navigation failed (${errorCode}): ${errorDescription}`));
@@ -242,6 +315,7 @@ async function startScraperBridge() {
         done(new Error(`Navigation timed out after ${timeout}ms`));
       }, Math.max(1000, Number(timeout) || 20_000));
 
+      wc.on("did-start-navigation", onStartNav);
       wc.on("did-navigate", onCommit);
       wc.on("dom-ready", onDomReady);
       wc.on("did-finish-load", onFinishLoad);
@@ -263,7 +337,7 @@ async function startScraperBridge() {
       const __fn = (${fnSource});
       return await __fn(${serializedArg});
     })()`;
-    const value = await wc.executeJavaScript(script, true);
+    const value = await safeExecuteJs(wc, script, 10_000);
     return { value };
   }
 
@@ -273,7 +347,7 @@ async function startScraperBridge() {
     while (Date.now() < deadline) {
       if (entry.win.isDestroyed()) throw new Error("Page closed");
       try {
-        const ready = await wc.executeJavaScript("document.readyState", true);
+        const ready = await safeExecuteJs(wc, "document.readyState", 3_000);
         if (state === "domcontentloaded") {
           if (ready === "interactive" || ready === "complete") return;
         } else if (ready === "complete") {
@@ -294,7 +368,7 @@ async function startScraperBridge() {
     while (Date.now() < deadline) {
       if (entry.win.isDestroyed()) throw new Error("Page closed");
       try {
-        const found = await wc.executeJavaScript(`Boolean(document.querySelector(${selJson}))`, true);
+        const found = await safeExecuteJs(wc, `Boolean(document.querySelector(${selJson}))`, 3_000);
         if (found) return;
       } catch {
         // page mid-navigation
@@ -308,12 +382,13 @@ async function startScraperBridge() {
     const wc = entry.win.webContents;
     const x = Number(dx) || 0;
     const y = Number(dy) || 0;
-    await wc.executeJavaScript(
+    await safeExecuteJs(
+      wc,
       `(() => {
         window.scrollBy(${x}, ${y});
         window.dispatchEvent(new WheelEvent("wheel", { deltaX: ${x}, deltaY: ${y}, bubbles: true }));
       })()`,
-      true,
+      5_000,
     );
   }
 
@@ -327,7 +402,8 @@ async function startScraperBridge() {
     while (Date.now() < deadline) {
       if (entry.win.isDestroyed()) throw new Error("Page closed");
       try {
-        const matched = await wc.executeJavaScript(
+        const matched = await safeExecuteJs(
+          wc,
           `(() => {
             const re = new RegExp(${patJson}, ${flagsJson});
             const candidates = document.querySelectorAll("button, a, [role='button'], input[type='button'], input[type='submit'], span, div");
@@ -349,7 +425,7 @@ async function startScraperBridge() {
             }
             return true;
           })()`,
-          true,
+          3_000,
         );
         if (matched) return;
       } catch {
@@ -444,9 +520,10 @@ async function startScraperBridge() {
       }
 
       if (route === "/page/content") {
-        const content = await entry.win.webContents.executeJavaScript(
+        const content = await safeExecuteJs(
+          entry.win.webContents,
           "document.documentElement ? document.documentElement.outerHTML : ''",
-          true,
+          8_000,
         );
         sendJson(res, 200, { content: String(content || "") });
         return;
