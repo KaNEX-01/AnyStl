@@ -1,10 +1,9 @@
 import { existsSync } from "node:fs";
-import { chromium, Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import { getElectronContext, hasElectronBridge } from "./electronBrowser";
 
 let browserInstance: Browser | null = null;
 let contextInstance: BrowserContext | null = null;
-let playwrightUnavailable = false;
 
 function scraperEngine(): "auto" | "electron" | "playwright" {
   const raw = process.env.ANYSTL_SCRAPER_ENGINE?.trim().toLowerCase();
@@ -12,7 +11,7 @@ function scraperEngine(): "auto" | "electron" | "playwright" {
   return "auto";
 }
 
-/** True when a headful (visible or hidden Electron) browser backend is available. */
+/** True when a headful (Electron hidden BrowserWindow or Xvfb) browser backend is available. */
 export function hasHeadfulBrowser(): boolean {
   const engine = scraperEngine();
   if (engine === "playwright") return Boolean(process.env.ANYSTL_XVFB_DISPLAY);
@@ -37,11 +36,17 @@ const LINUX_SYSTEM_BROWSERS = [
   "/usr/bin/microsoft-edge",
 ];
 
+async function loadPlaywrightChromium() {
+  const pw = await import("playwright");
+  return pw.chromium;
+}
+
 async function launchChromium(options?: {
   headless?: boolean;
   args?: string[];
   env?: Record<string, string>;
 }): Promise<Browser> {
+  const chromium = await loadPlaywrightChromium();
   const headless = options?.headless ?? true;
   const args = options?.args ?? LAUNCH_ARGS;
   const env = options?.env;
@@ -116,8 +121,8 @@ let headfulContext: BrowserContext | null = null;
 /**
  * A regular, non-headless Chromium for sites whose bot check (DataDome) rejects
  * headless browsers. In Electron desktop mode, uses the hidden BrowserWindow
- * bridge (works on Windows, Linux, and macOS without Xvfb). Otherwise runs on
- * the invisible Xvfb display started by the CLI launcher.
+ * bridge directly (works on Windows, Linux, and macOS without Xvfb). Otherwise
+ * runs on the invisible Xvfb display started by the CLI launcher.
  */
 export async function getHeadfulContext(): Promise<BrowserContext> {
   const engine = scraperEngine();
@@ -149,28 +154,18 @@ export async function getHeadfulContext(): Promise<BrowserContext> {
 /**
  * One long-lived context shared by all scrapes, so cookies from passed bot
  * checks (e.g. Cloudflare clearance) carry over to later searches.
- * Falls back automatically to Electron's hidden BrowserWindow bridge when
- * Playwright/system Chrome is unavailable (or when ANYSTL_SCRAPER_ENGINE=electron).
+ * In Electron desktop mode, uses the built-in hidden BrowserWindow bridge by
+ * default (no Playwright or external Chrome required). Outside Electron (or
+ * with ANYSTL_SCRAPER_ENGINE=playwright), uses Playwright.
  */
 export async function getSharedContext(): Promise<BrowserContext> {
   const engine = scraperEngine();
-  if (engine === "electron" && hasElectronBridge()) {
+  if (engine !== "playwright" && hasElectronBridge()) {
     return getElectronContext();
   }
-  if (engine !== "playwright" && playwrightUnavailable && hasElectronBridge()) {
-    return getElectronContext();
-  }
-  try {
-    const browser = await getBrowser();
-    contextInstance ??= await createStealthContext(browser);
-    return contextInstance;
-  } catch (err) {
-    if (engine !== "playwright" && hasElectronBridge()) {
-      playwrightUnavailable = true;
-      return getElectronContext();
-    }
-    throw err;
-  }
+  const browser = await getBrowser();
+  contextInstance ??= await createStealthContext(browser);
+  return contextInstance;
 }
 
 // Interstitial titles: Cloudflare, generic checks, Yeggi, and DataDome (which

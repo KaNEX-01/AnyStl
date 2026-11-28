@@ -1,7 +1,8 @@
 // Prepares desktop/resources/app for a zero-build, self-contained Electron
 // desktop release (Windows installer/portable & Linux AppImage/deb/tar.gz).
-// Electron ships its own Node.js runtime, so no separate Node binary is bundled.
-import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+// Electron ships both Node.js and Chromium (via the hidden BrowserWindow
+// scraper bridge), so neither a Node binary nor Playwright is bundled.
+import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -34,34 +35,11 @@ if (existsSync(publicDir)) {
   cpSync(publicDir, path.join(appDest, "public"), { recursive: true });
 }
 
-// Include full Playwright + playwright-core packages and browser installer
-// scripts so first launch can download Chromium automatically on machines
-// without Chrome/Edge/Chromium.
-for (const pkg of ["playwright", "playwright-core"]) {
-  const src = path.join(root, "node_modules", pkg);
-  if (existsSync(src)) {
-    const dest = path.join(appDest, "node_modules", pkg);
-    rmSync(dest, { recursive: true, force: true });
-    cpSync(src, dest, { recursive: true });
-  }
-}
-
-const scriptsDest = path.join(appDest, "scripts");
-mkdirSync(scriptsDest, { recursive: true });
-for (const scriptName of ["install-browsers.sh", "install-browsers.ps1"]) {
-  const src = path.join(root, "scripts", scriptName);
-  if (existsSync(src)) {
-    const dest = path.join(scriptsDest, scriptName);
-    cpSync(src, dest);
-    if (process.platform !== "win32" && scriptName.endsWith(".sh")) {
-      chmodSync(dest, 0o755);
-    }
-  }
-}
-
-// Never duplicate Electron binaries or build tools inside the bundled server.
-for (const excluded of ["electron", "electron-builder"]) {
+// Packaged Electron releases run scraping through Electron's built-in hidden
+// BrowserWindow bridge, so never bundle Electron, electron-builder, or
+// Playwright inside resources/app/node_modules.
+for (const excluded of ["electron", "electron-builder", "playwright", "playwright-core"]) {
   rmSync(path.join(appDest, "node_modules", excluded), { recursive: true, force: true });
 }
 
-console.log("Desktop bundle ready in desktop/resources/app (uses Electron's built-in Node runtime).");
+console.log("Desktop bundle ready in desktop/resources/app (pure Electron runtime + scraper bridge).");

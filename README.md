@@ -70,10 +70,10 @@ Copy `.env.example` to `.env.local` and set only what you need, then restart Any
 | `CULTS3D_USERNAME` + `CULTS3D_API_KEY` | Enable direct Cults3D GraphQL search |
 | `TRACEPARTS_*` | Enable authorized TraceParts catalog search (see `.env.example`) |
 | `ANYSTL_NO_BROWSER=1` | Run in fast API/HTTP-only mode without launching Chromium |
-| `ANYSTL_SCRAPER_ENGINE` | `auto` (default), `electron` (hidden BrowserWindow bridge), or `playwright` |
+| `ANYSTL_SCRAPER_ENGINE` | `auto` (default: Electron hidden BrowserWindow in desktop app), `electron`, or `playwright` |
 | `SEARXNG_URL` | Use a local SearXNG JSON endpoint as fallback for browser-scraped sites |
 
-**Desktop vs. browser-only note:** The Electron desktop app uses a built-in hidden `BrowserWindow` scraper bridge for headful sites (TurboSquid, Free3D) and as a zero-download fallback on machines without Chrome/Edge/Chromium. When running in browser-only CLI mode (`./start.sh`) on Linux, TurboSquid and Free3D require `Xvfb` (`sudo apt install xvfb` or `sudo pacman -S xorg-server-xvfb`).
+**Desktop vs. browser-only note:** The Electron desktop app runs all browser-scraped sources (including TurboSquid and Free3D) directly inside its built-in hidden `BrowserWindow` scraper bridge — no external Chrome/Edge, Playwright browser download, or Linux `Xvfb` required. When running in browser-only CLI mode (`./start.sh`) on Linux, TurboSquid and Free3D require `Xvfb` (`sudo apt install xvfb` or `sudo pacman -S xorg-server-xvfb`).
 
 </details>
 

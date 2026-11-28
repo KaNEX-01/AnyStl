@@ -124,16 +124,16 @@ test("getHeadfulContext uses the Electron bridge without Xvfb and drives all Pag
   ]);
 });
 
-test("getSharedContext falls back to Electron bridge when Playwright cannot launch a browser", async (t) => {
-  const token = "fallback-test-token";
+test("getSharedContext uses Electron bridge by default when available without launching Playwright", async (t) => {
+  const token = "default-electron-token";
   const bridge = await startMockBridge(token);
   t.after(() => bridge.close());
 
   setTestEnv(t, "ANYSTL_SCRAPER_ENGINE", "auto");
   setTestEnv(t, "ANYSTL_ELECTRON_BRIDGE_URL", bridge.url);
   setTestEnv(t, "ANYSTL_ELECTRON_BRIDGE_TOKEN", token);
-  t.mock.method(chromium, "launch", async () => {
-    throw new Error("Executable doesn't exist");
+  const launch = t.mock.method(chromium, "launch", async () => {
+    throw new Error("Should not launch Playwright when Electron bridge is active");
   });
 
   const ctx = await browserMod.getSharedContext();
@@ -141,6 +141,7 @@ test("getSharedContext falls back to Electron bridge when Playwright cannot laun
   assert.equal(await page.title(), "Mock 3D Page");
   await page.close();
 
+  assert.equal(launch.mock.callCount(), 0);
   assert.deepEqual(
     bridge.calls.map((c) => c.url),
     ["/page/create", "/page/title", "/page/close"],

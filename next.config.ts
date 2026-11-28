@@ -10,6 +10,8 @@ const nextConfig: NextConfig = {
       "./docs/**",
       "./node_modules/electron/**",
       "./node_modules/electron-builder/**",
+      "./node_modules/playwright/**",
+      "./node_modules/playwright-core/**",
     ],
   },
 };

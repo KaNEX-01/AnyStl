@@ -1,9 +1,8 @@
 # Installs AnyStl dependencies on Windows (Node.js LTS, npm packages including
-# Electron, Playwright Chromium, production build) and creates a Start Menu
-# shortcut (plus an optional Desktop shortcut with -DesktopShortcut).
+# Electron, production build) and creates a Start Menu shortcut (plus an
+# optional Desktop shortcut with -DesktopShortcut).
 
 param(
-    [switch]$SkipBrowser,
     [switch]$SkipBuild,
     [switch]$DesktopShortcut
 )
@@ -39,14 +38,7 @@ if (-not (Test-Path -LiteralPath $electronPathTxt)) {
     if ($LASTEXITCODE -ne 0) { throw "Electron runtime download failed." }
 }
 
-# 3. Install Playwright Chromium (unless skipped or API-only mode is set).
-if (-not $SkipBrowser -and $env:ANYSTL_NO_BROWSER -ne "1") {
-    Write-Host "`n-> Ensuring Playwright Chromium is installed..."
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "scripts\install-browsers.ps1")
-    if ($LASTEXITCODE -ne 0) { throw "Playwright Chromium install failed." }
-}
-
-# 4. Build Next.js production bundle.
+# 3. Build Next.js production bundle.
 if (-not $SkipBuild) {
     Write-Host "`n-> Building AnyStl for production..."
     $env:NEXT_TELEMETRY_DISABLED = "1"
@@ -54,13 +46,13 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "npm run build failed." }
 }
 
-# 5. Locate Electron executable (falls back to start.cmd if missing).
+# 4. Locate Electron executable (falls back to start.cmd if missing).
 $electronExe = Join-Path $Root "node_modules\electron\dist\electron.exe"
 $useElectron = Test-Path -LiteralPath $electronExe
 $target = if ($useElectron) { $electronExe } else { Join-Path $Root "start.cmd" }
 $arguments = if ($useElectron) { "`"$Root`"" } else { "" }
 
-# 6. Create Start Menu shortcut (and optional Desktop shortcut).
+# 5. Create Start Menu shortcut (and optional Desktop shortcut).
 $icon = Join-Path $Root "desktop\icons\icon.ico"
 $startMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
 $shell = New-Object -ComObject WScript.Shell
