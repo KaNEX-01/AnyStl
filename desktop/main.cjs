@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, screen, shell } = require("electron");
+const { app, BrowserWindow, nativeTheme, screen, shell } = require("electron");
 const { spawn, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
@@ -358,7 +358,11 @@ function killProcessTreeSync(child) {
       process.kill(-child.pid, "SIGTERM");
     }
   } catch {
-    // process may have already exited
+    try {
+      child.kill();
+    } catch {
+      // process may have already exited
+    }
   }
 }
 
@@ -658,6 +662,11 @@ function createMainWindow() {
 
   mainWindow.on("closed", () => {
     mainWindow = null;
+    // Hidden scraperBridge BrowserWindows keep window-all-closed from firing,
+    // so closing the primary window must initiate app shutdown directly.
+    if (!shuttingDown) {
+      app.quit();
+    }
   });
 
   mainWindow.loadFile(path.join(__dirname, "ui", "index.html"));
@@ -668,18 +677,30 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on("second-instance", () => {
-    if (!mainWindow) return;
+    if (shuttingDown) return;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createMainWindow();
+      if (allowedPort !== null) {
+        void mainWindow.loadURL(`http://127.0.0.1:${allowedPort}/`);
+      }
+      return;
+    }
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   });
 
   app.whenReady().then(() => {
+    // Match Windows/Linux native window chrome (titlebar) to AnyStl's dark UI.
+    nativeTheme.themeSource = "dark";
     createMainWindow();
     void bootstrapServer();
 
     app.on("activate", () => {
-      if (BrowserWindow.getAllWindows().length === 0) {
+      if (!shuttingDown && (!mainWindow || mainWindow.isDestroyed())) {
         createMainWindow();
+        if (allowedPort !== null) {
+          void mainWindow.loadURL(`http://127.0.0.1:${allowedPort}/`);
+        }
       }
     });
   });
