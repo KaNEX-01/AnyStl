@@ -91,13 +91,38 @@ export interface AppSettings {
   onboardingDone: boolean;
   slicer: SlicerId;
   defaultPreset: SearchPresetId;
+  /** Opt-in SearXNG JSON fallback (always disabled by default). */
+  searxngEnabled: boolean;
+  searxngUrl: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   onboardingDone: false,
   slicer: "orcaslicer",
   defaultPreset: "all",
+  searxngEnabled: false,
+  searxngUrl: "",
 };
+
+/**
+ * Validates and normalizes an optional SearXNG base URL.
+ * Returns "" for empty input, a normalized http(s) base URL when valid, or null when invalid.
+ */
+export function normalizeSearxngUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    parsed.hash = "";
+    parsed.search = "";
+    return parsed.href.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
 
 export function isSlicerId(value: unknown): value is SlicerId {
   return typeof value === "string" && (SLICER_IDS as readonly string[]).includes(value);
@@ -110,10 +135,13 @@ export function isSearchPresetId(value: unknown): value is SearchPresetId {
 export function sanitizeSettings(raw: unknown): AppSettings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_SETTINGS };
   const obj = raw as Record<string, unknown>;
+  const searxngUrl = normalizeSearxngUrl(obj.searxngUrl) ?? "";
   return {
     onboardingDone: obj.onboardingDone === true,
     slicer: isSlicerId(obj.slicer) ? obj.slicer : DEFAULT_SETTINGS.slicer,
     defaultPreset: isSearchPresetId(obj.defaultPreset) ? obj.defaultPreset : DEFAULT_SETTINGS.defaultPreset,
+    searxngEnabled: obj.searxngEnabled === true,
+    searxngUrl,
   };
 }
 

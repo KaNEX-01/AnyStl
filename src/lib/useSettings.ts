@@ -79,6 +79,7 @@ export function getCurrentSettings(): AppSettings {
 }
 
 export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
+  const prev = snapshot;
   const optimistic = sanitizeSettings({ ...snapshot.settings, ...patch });
   setSnapshot({
     ...snapshot,
@@ -92,7 +93,15 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
     body: JSON.stringify(patch),
   });
   if (!res.ok) {
-    throw new Error(`Could not save settings (${res.status})`);
+    setSnapshot(prev);
+    let message = `Could not save settings (${res.status})`;
+    try {
+      const errData = (await res.json()) as { error?: unknown };
+      if (typeof errData?.error === "string" && errData.error.trim()) {
+        message = errData.error;
+      }
+    } catch {}
+    throw new Error(message);
   }
   const data = (await res.json()) as Record<string, unknown>;
   const saved = sanitizeSettings(data);

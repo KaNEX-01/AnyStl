@@ -1,3 +1,5 @@
+import { normalizeSearxngUrl } from "../settings";
+import { getSettingsSync, hasExplicitSearxngSettingSync } from "../settingsStore";
 import { ModelResult, Platform } from "../types";
 import { fetchJson, finalize, RESULT_LIMIT } from "./common";
 
@@ -55,17 +57,16 @@ const SEARXNG_RULES: Partial<Record<Platform, SiteRule>> = {
 };
 
 export function searxngBaseUrl(): string | null {
-  const raw = process.env.SEARXNG_URL?.trim();
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    parsed.hash = "";
-    parsed.search = "";
-    return parsed.href.replace(/\/+$/, "");
-  } catch {
-    return null;
+  const envUrl = normalizeSearxngUrl(process.env.SEARXNG_URL) || null;
+  const settings = getSettingsSync();
+  if (settings.searxngEnabled) {
+    return normalizeSearxngUrl(settings.searxngUrl) || envUrl || null;
   }
+  // Preserve opt-in .env.local SEARXNG_URL for headless deployments unless explicitly toggled off in Settings.
+  if (!hasExplicitSearxngSettingSync() && envUrl) {
+    return envUrl;
+  }
+  return null;
 }
 
 export function supportsSearxng(platform: Platform): boolean {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isSearchPresetId, isSlicerId, AppSettings } from "@/lib/settings";
+import { searxngBaseUrl } from "@/lib/scrapers/searxng";
+import { isSearchPresetId, isSlicerId, normalizeSearxngUrl, AppSettings } from "@/lib/settings";
 import { getSettings, saveSettings, settingsDataDir } from "@/lib/settingsStore";
 import { isLoopbackHost, isLoopbackOrigin } from "@/lib/slicerOpen";
 
@@ -17,7 +18,7 @@ function configuredApis() {
         process.env.TRACEPARTS_CLASSIFICATION_CODE?.trim() &&
         process.env.TRACEPARTS_EASYLINK_ID?.trim(),
     ),
-    searxng: Boolean(process.env.SEARXNG_URL?.trim()),
+    searxng: Boolean(searxngBaseUrl()),
     noBrowser: process.env.ANYSTL_NO_BROWSER?.trim() === "1",
   };
 }
@@ -67,6 +68,22 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: "Invalid 'defaultPreset'" }, { status: 400 });
     }
     patch.defaultPreset = body.defaultPreset;
+  }
+  if ("searxngEnabled" in body) {
+    if (typeof body.searxngEnabled !== "boolean") {
+      return NextResponse.json({ error: "Invalid 'searxngEnabled'" }, { status: 400 });
+    }
+    patch.searxngEnabled = body.searxngEnabled;
+  }
+  if ("searxngUrl" in body) {
+    const normalized = normalizeSearxngUrl(body.searxngUrl);
+    if (normalized === null) {
+      return NextResponse.json(
+        { error: "Invalid SearXNG URL. Use an http:// or https:// address (for example http://127.0.0.1:8888)." },
+        { status: 400 },
+      );
+    }
+    patch.searxngUrl = normalized;
   }
 
   const updated = await saveSettings(patch);
