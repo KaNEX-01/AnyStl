@@ -1,18 +1,14 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { appCacheDir } from "./dataDir";
 import { USER_AGENT } from "./scrapers/common";
 
 // MyMiniFactory results come from its sitemaps, which have no images. Each
 // model page does name its image (og:image) in the first few KB of HTML,
 // so it's looked up only when a card actually shows (lazy <img>), with the
 // download cut off as soon as the tag is seen, and the answer kept on disk.
-const CACHE_FILE = path.join(
-  process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
-  "anystl",
-  "myminifactory-thumbs.json",
-);
+const CACHE_FILE = appCacheDir("myminifactory-thumbs.json");
 const OBJECT_BASE = "https://www.myminifactory.com/object/";
 const MAX_PARALLEL = 4;
 /** Give up if og:image hasn't shown up within this much HTML. */
@@ -70,7 +66,7 @@ async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
 function fetchOgImage(slug: string): Promise<string | null> {
   return new Promise((resolve, reject) => {
     const curl = spawn("curl", [
-      "--silent", "--location", "--fail", "--max-time", "15",
+      "--silent", "--location", "--compressed", "--fail", "--max-time", "15",
       "--user-agent", USER_AGENT, "--header", "Accept: text/html",
       OBJECT_BASE + slug,
     ]);
@@ -85,8 +81,10 @@ function fetchOgImage(slug: string): Promise<string | null> {
     curl.stdout.setEncoding("utf8");
     curl.stdout.on("data", (chunk: string) => {
       html += chunk;
-      const match = html.match(/<meta property="og:image" content="([^"]+)"/);
-      if (match) finish(() => resolve(match[1]!));
+      const match = html.match(
+        /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']|<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i,
+      );
+      if (match) finish(() => resolve(match[1] || match[2] || null));
       else if (html.length > MAX_BYTES) finish(() => resolve(null));
     });
     curl.on("error", (err) => finish(() => reject(err)));

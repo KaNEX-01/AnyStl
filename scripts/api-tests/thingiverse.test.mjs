@@ -38,7 +38,15 @@ function mockSearch(t, { respond, configured = true, scrapeFails = false } = {})
           goto: async () => { if (scrapeFails) throw new Error("page didn't load in time"); },
           waitForSelector: async () => {},
           waitForTimeout: async () => {},
-          evaluate: async (_fn, ...args) => args.length ? [scraped] : undefined,
+          title: async () => "Thingiverse",
+          context: () => ({ clearCookies: async () => {} }),
+          evaluate: async (fn, ...args) => {
+            const src = fn.toString();
+            if (src.includes("readyState")) return { found: true, title: "Thingiverse", complete: true, hasChallenge: false };
+            if (src.includes("nothing found")) return "ready";
+            if (src.includes("withImg")) return { total: 1, withImg: 1 };
+            return args.length ? [scraped] : undefined;
+          },
           close: async () => { calls.closed++; },
         };
       },

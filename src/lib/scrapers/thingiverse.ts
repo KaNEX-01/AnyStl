@@ -1,6 +1,7 @@
 import { Page } from "playwright";
+import { gotoPastChallenge } from "../browser";
 import { ModelResult, Platform } from "../types";
-import { finalize, mergeUnique, pageRange } from "./common";
+import { finalize, mergeUnique, pageRange, proxied } from "./common";
 import { apiObject, optionalApiSearch, providerImage } from "./optionalApi";
 
 const PLATFORM: Platform = "thingiverse";
@@ -9,6 +10,7 @@ const NATIVE_PAGES_PER_PAGE = 2;
 /** Match the scraper's two ~20-result listing pages as closely as possible. */
 const API_PAGE_SIZE = 40;
 const IMAGE_HOSTS = ["cdn.thingiverse.com", "resize.thingiverse.com"];
+const CARD_READY_SELECTOR = '[class*="itemCardTitle"], a[title][href*="thing:"], .item-card-container a[href*="thing:"]';
 
 function apiCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -69,15 +71,44 @@ export function featuredThingiverse(page: Page): Promise<ModelResult[]> {
 
 /** Scrapes the model cards of any Thingiverse search/listing page. */
 async function scrapeListing(page: Page, url: string): Promise<ModelResult[]> {
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+  await gotoPastChallenge(page, url, CARD_READY_SELECTOR);
 
-  // Wait for the actual card content to load (not just the container)
-  await page.waitForSelector('.ItemCardHeader__itemCardTitle--TadFI, a[title][href*="thing:"]', {
-    timeout: 15_000,
-  }).catch(() => {});
+  // Thingiverse is a client-side React SPA: document.readyState reaches
+  // "complete" before its search XHR finishes, so a cold load can outlast
+  // waitPastChallenge's 5s empty-page grace period. Wait a bit longer unless
+  // cards are already rendered or the page explicitly reports no matches.
+  const spaState = await page
+    .evaluate((sel) => {
+      if (document.querySelector(sel)) return "ready";
+      const text = document.body?.innerText || "";
+      if (/no (?:things|results) found|nothing found|0 results/i.test(text)) return "empty";
+      return "loading";
+    }, CARD_READY_SELECTOR)
+    .catch(() => "ready");
+  if (spaState === "loading") {
+    await page.waitForSelector(CARD_READY_SELECTOR, { timeout: 8_000 }).catch(() => {});
+  }
 
-  await page.evaluate(() => window.scrollBy(0, 1500));
-  await page.waitForTimeout(3000);
+  // Trigger lazy-loaded card thumbnails, then wait briefly until card count/images settle.
+  await page.evaluate(() => window.scrollBy(0, 1500)).catch(() => {});
+  let prevReady = 0;
+  const settleDeadline = Date.now() + 1_600;
+  while (Date.now() < settleDeadline) {
+    await page.waitForTimeout(250);
+    const stats = await page
+      .evaluate(() => {
+        const cards = document.querySelectorAll(".item-card-container");
+        let withImg = 0;
+        for (const c of cards) {
+          const img = c.querySelector<HTMLImageElement>("img[src], img[data-src]");
+          if (img?.src || img?.getAttribute("data-src")) withImg++;
+        }
+        return { total: cards.length, withImg };
+      })
+      .catch(() => ({ total: 0, withImg: 0 }));
+    if (stats.total > 0 && stats.withImg >= stats.total && stats.withImg === prevReady) break;
+    prevReady = stats.withImg;
+  }
 
   const results = await page.evaluate((platform: Platform) => {
     const items: Array<{
@@ -98,9 +129,9 @@ async function scrapeListing(page: Page, url: string): Promise<ModelResult[]> {
       let thingUrl = "";
       for (const link of allLinks) {
         const href = (link as HTMLAnchorElement).href;
-        const match = href.match(/\/thing:\d+$/);
+        const match = href.match(/\/thing:(\d+)(?:[/?#]|$)/);
         if (match) {
-          thingUrl = href;
+          thingUrl = `https://www.thingiverse.com/thing:${match[1]}`;
           break;
         }
       }
@@ -109,13 +140,13 @@ async function scrapeListing(page: Page, url: string): Promise<ModelResult[]> {
       seen.add(thingUrl);
 
       // Title: from the title link or title attribute
-      const titleEl = card.querySelector('[class*="itemCardTitle"]') as HTMLElement | null;
-      const title = titleEl?.getAttribute("title") || titleEl?.textContent?.trim() || "";
+      const titleEl = card.querySelector('[class*="itemCardTitle"], a[title][href*="thing:"]') as HTMLElement | null;
+      const title = (titleEl?.getAttribute("title") || titleEl?.textContent || "").trim();
       if (!title || title.length < 2 || title === "Ad") continue;
 
       // Thumbnail
-      const img = card.querySelector("img[src]") as HTMLImageElement | null;
-      const thumbnail = img?.src || "";
+      const img = card.querySelector("img[src], img[data-src]") as HTMLImageElement | null;
+      const thumbnail = img?.currentSrc || img?.src || img?.getAttribute("data-src") || "";
 
       // Likes: the Like button has a .button-content span with the count
       let likes = 0;
@@ -146,7 +177,7 @@ async function scrapeListing(page: Page, url: string): Promise<ModelResult[]> {
   return results.map((r) =>
     finalize({
       ...r,
-      thumbnail: r.thumbnail ? `/api/image?url=${encodeURIComponent(r.thumbnail)}` : "",
+      thumbnail: proxied(r.thumbnail),
     }),
   );
 }

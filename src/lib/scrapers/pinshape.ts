@@ -22,7 +22,8 @@ async function scrapeListing(url: string): Promise<ModelResult[]> {
     if (!href || !title || seen.has(href)) continue;
     seen.add(href);
 
-    const img = card.match(/<img[^>]*\ssrc="([^"]+)"[^>]*class="card-img-top/)?.[1] || "";
+    const imgTag = card.match(/<img[^>]*class="[^"]*card-img-top[^"]*"[^>]*>/i)?.[0] || card.match(/<img[^>]*>/i)?.[0] || "";
+    const img = imgTag.match(/\b(?:src|data-src)="([^"]+)"/i)?.[1] || "";
     const likes = card.match(/class="likes-count">([^<]*)</)?.[1];
     const downloads = card.match(/bi-download"><\/i>\s*([\d.,]+[kKmM]?)/)?.[1];
 
@@ -44,11 +45,14 @@ async function scrapeListing(url: string): Promise<ModelResult[]> {
 /** Scrapes native listing pages for our page `pageNo` in parallel. */
 async function scrapePages(baseUrl: string, pageNo: number): Promise<ModelResult[]> {
   const first = (pageNo - 1) * NATIVE_PAGES_PER_PAGE + 1;
-  const pages = await Promise.all(
+  const settled = await Promise.allSettled(
     pageRange(first, first + NATIVE_PAGES_PER_PAGE - 1).map((n) =>
       scrapeListing(`${baseUrl}${baseUrl.includes("?") ? "&" : "?"}page=${n}`),
     ),
   );
+  const firstPage = settled[0]!;
+  if (firstPage.status === "rejected") throw firstPage.reason;
+  const pages = settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
   return mergeUnique(pages);
 }
 

@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { appCacheDir } from "../dataDir";
 import { ModelResult, Platform } from "../types";
 import { fetchText, finalize, pageOffset, RESULT_LIMIT } from "./common";
 import { apiObject, optionalApiSearch, providerImage, providerUrl } from "./optionalApi";
@@ -18,18 +18,79 @@ const IMAGE_HOSTS = ["assets.myminifactory.com", "cdn.myminifactory.com"];
 // separately, on demand (see mmfThumbs.ts); like/download counts aren't
 // available this way.
 const INDEX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const INDEX_FILE = path.join(
-  process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
-  "anystl",
-  "myminifactory-objects.txt",
-);
+const INDEX_FILE = appCacheDir("myminifactory-objects.txt");
 const PARALLEL_DOWNLOADS = 4;
 
 // The sitemaps can't tell adult models apart; skip slugs with obvious words.
 const ADULT_WORDS = new Set(["nsfw", "nude", "naked", "sexy", "erotic", "hentai", "porn", "topless", "lewd", "18"]);
 
-let slugs: string[] | null = null;
-let loading: Promise<string[]> | null = null;
+interface IndexedEntry {
+  slug: string;
+  wordCount: number;
+  id: number;
+}
+
+interface SearchIndex {
+  slugs: string[];
+  /** Clean entries sorted newest-first (descending id). */
+  entries: IndexedEntry[];
+  /** Inverted index: lowercase word -> indices into `entries`. */
+  byWord: Map<string, number[]>;
+}
+
+let indexData: SearchIndex | null = null;
+let loading: Promise<SearchIndex> | null = null;
+
+function buildSearchIndex(rawSlugs: string[]): SearchIndex {
+  const entries: IndexedEntry[] = [];
+  const wordsPerEntry: string[][] = [];
+
+  for (const slug of rawSlugs) {
+    const { words, id } = parseSlug(slug);
+    const lower = words.map((w) => w.toLowerCase());
+    if (!isClean(lower)) continue;
+    entries.push({ slug, wordCount: lower.length, id });
+    wordsPerEntry.push(lower);
+  }
+
+  // Sort once by newest-first so featuredMyMiniFactory() is O(1) and tie-breaks are pre-ordered.
+  const order = entries.map((_, i) => i).sort((a, b) => entries[b]!.id - entries[a]!.id);
+  const sortedEntries: IndexedEntry[] = new Array(order.length);
+  const byWord = new Map<string, number[]>();
+
+  for (let pos = 0; pos < order.length; pos++) {
+    const orig = order[pos]!;
+    sortedEntries[pos] = entries[orig]!;
+    const seenWords = new Set<string>();
+    for (const w of wordsPerEntry[orig]!) {
+      if (!w || seenWords.has(w)) continue;
+      seenWords.add(w);
+      let list = byWord.get(w);
+      if (!list) {
+        list = [];
+        byWord.set(w, list);
+      }
+      list.push(pos);
+    }
+  }
+
+  return { slugs: rawSlugs, entries: sortedEntries, byWord };
+}
+
+function getSearchIndex(): Promise<SearchIndex> {
+  if (indexData) return Promise.resolve(indexData);
+  loading ??= loadIndex()
+    .then((list) => (indexData = buildSearchIndex(list)))
+    .finally(() => {
+      loading = null;
+    });
+  return loading;
+}
+
+/** The model index; the first call downloads it (~15 s), later calls are instant. */
+export async function getMyMiniFactoryIndex(): Promise<string[]> {
+  return (await getSearchIndex()).slugs;
+}
 
 async function fetchSitemap(url: string): Promise<string> {
   const { status, text } = await fetchText(url, { headers: { Accept: "application/xml" }, timeoutMs: 60_000 });
@@ -72,17 +133,6 @@ async function loadIndex(): Promise<string[]> {
   await fs.writeFile(`${INDEX_FILE}.tmp`, fresh.join("\n"));
   await fs.rename(`${INDEX_FILE}.tmp`, INDEX_FILE);
   return fresh;
-}
-
-/** The model index; the first call downloads it (~15 s), later calls are instant. */
-export function getMyMiniFactoryIndex(): Promise<string[]> {
-  if (slugs) return Promise.resolve(slugs);
-  loading ??= loadIndex()
-    .then((list) => (slugs = list))
-    .finally(() => {
-      loading = null;
-    });
-  return loading;
 }
 
 /** "3d-print-wave-lamp-shade-136" -> words ["wave", "lamp", "shade"] and id 136. */
@@ -152,28 +202,47 @@ export async function searchMyMiniFactoryApi(query: string, pageNo: number): Pro
   return results.length && !clean.length ? null : clean;
 }
 
+function termMatches(byWord: Map<string, number[]>, term: string): number[] {
+  const exact = byWord.get(term);
+  const pluralS = byWord.get(`${term}s`);
+  const pluralEs = byWord.get(`${term}es`);
+  const lists = [exact, pluralS, pluralEs].filter((l): l is number[] => Boolean(l && l.length));
+  if (lists.length === 0) return [];
+  if (lists.length === 1) return lists[0]!;
+  const merged = new Set<number>();
+  for (const list of lists) {
+    for (const idx of list) merged.add(idx);
+  }
+  return [...merged];
+}
+
 export async function searchMyMiniFactory(query: string, pageNo = 1): Promise<ModelResult[]> {
-  const terms = query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const terms = [...new Set(query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))];
   if (terms.length === 0) return [];
 
-  const matches: Array<{ slug: string; extra: number; id: number }> = [];
-  for (const slug of await getMyMiniFactoryIndex()) {
-    const { words, id } = parseSlug(slug);
-    // Every search word must be a whole word of the title (or a plural of one).
-    if (!terms.every((t) => words.some((w) => w === t || w === `${t}s` || w === `${t}es`))) continue;
-    if (!isClean(words)) continue;
-    matches.push({ slug, extra: words.length - terms.length, id });
+  const { entries, byWord } = await getSearchIndex();
+  const postings = terms.map((t) => termMatches(byWord, t));
+  if (postings.some((p) => p.length === 0)) return [];
+
+  // Intersect starting from the smallest posting list for minimal work.
+  postings.sort((a, b) => a.length - b.length);
+  let candidates = postings[0]!;
+  for (let i = 1; i < postings.length && candidates.length > 0; i++) {
+    const allowed = new Set(postings[i]!);
+    candidates = candidates.filter((idx) => allowed.has(idx));
   }
-  // Tightest titles first (fewest extra words), then newest.
-  matches.sort((a, b) => a.extra - b.extra || b.id - a.id);
+  if (candidates.length === 0) return [];
+
+  // Tightest titles first (fewest extra words), then newest (lower index = newer id).
+  const matched = candidates
+    .map((idx) => entries[idx]!)
+    .sort((a, b) => a.wordCount - b.wordCount || b.id - a.id);
+
   const offset = pageOffset(pageNo);
-  return matches.slice(offset, offset + RESULT_LIMIT).map((m) => toResult(m.slug));
+  return matched.slice(offset, offset + RESULT_LIMIT).map((m) => toResult(m.slug));
 }
 
 export async function featuredMyMiniFactory(): Promise<ModelResult[]> {
-  const newest = (await getMyMiniFactoryIndex())
-    .map((slug) => ({ slug, ...parseSlug(slug) }))
-    .filter((m) => isClean(m.words))
-    .sort((a, b) => b.id - a.id);
-  return newest.slice(0, RESULT_LIMIT).map((m) => toResult(m.slug));
+  const { entries } = await getSearchIndex();
+  return entries.slice(0, RESULT_LIMIT).map((m) => toResult(m.slug));
 }

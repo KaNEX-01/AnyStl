@@ -14,7 +14,16 @@ const { searchAll } = loadScraper();
 if (previousCache === undefined) delete process.env.XDG_CACHE_HOME;
 else process.env.XDG_CACHE_HOME = previousCache;
 await mkdir(path.join(cache, "anystl"));
-await writeFile(path.join(cache, "anystl", "myminifactory-objects.txt"), "3d-print-cached-vase-42\n");
+await writeFile(
+  path.join(cache, "anystl", "myminifactory-objects.txt"),
+  [
+    "3d-print-cached-vase-42",
+    "3d-print-spiral-vases-set-100",
+    "3d-print-nsfw-vase-999",
+    "3d-print-gift-boxes-85",
+    "3d-print-vase-10",
+  ].join("\n") + "\n",
+);
 
 test("MyMiniFactory requests the documented search and prefers the primary API thumbnail", async (t) => {
   setTestEnv(t, "MYMINIFACTORY_API_KEY", key);
@@ -58,12 +67,31 @@ for (const configured of [false, true]) {
     const requests = t.mock.method(globalThis, "fetch", async () => { throw new Error(key); });
     const warn = t.mock.method(console, "warn", () => {});
     const { results, failed } = await searchAll("vase", 1, sources);
-    assert.deepEqual(failed, []);
-    assert.equal(results[0].title, "Cached Vase");
+    assert.equal(failed.length, 0);
+    assert.equal(results[0].title, "Vase");
+    assert.equal(results[1].title, "Cached Vase");
+    assert.equal(results[2].title, "Spiral Vases Set");
+    assert.equal(results.length, 3);
     assert.equal(requests.mock.callCount(), Number(configured));
     assert.equal(warn.mock.callCount(), Number(configured));
     assert.ok(!JSON.stringify(warn.mock.calls.map((call) => call.arguments)).includes(key));
   });
 }
+
+test("MyMiniFactory indexed search handles plurals, multi-word queries, adult filtering, and featured order", async (t) => {
+  setTestEnv(t, "MYMINIFACTORY_API_KEY", undefined);
+  const { searchMyMiniFactory, featuredMyMiniFactory } = loadScraper("myminifactory");
+
+  const boxes = await searchMyMiniFactory("gift box", 1);
+  assert.deepEqual(boxes.map((m) => m.title), ["Gift Boxes"]);
+
+  const featured = await featuredMyMiniFactory();
+  assert.deepEqual(featured.map((m) => m.title), [
+    "Spiral Vases Set",
+    "Gift Boxes",
+    "Cached Vase",
+    "Vase",
+  ]);
+});
 
 test.after(() => rm(cache, { recursive: true, force: true }));

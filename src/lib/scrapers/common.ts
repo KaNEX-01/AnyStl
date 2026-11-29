@@ -102,7 +102,21 @@ function curlRequest(
   { method = "GET", headers = {}, body, timeoutMs = 20_000 }: RequestOptions = {},
 ): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
-    const args = ["--silent", "--location", "--max-time", String(Math.ceil(timeoutMs / 1000)), "--user-agent", USER_AGENT, "--request", method];
+    const maxSec = Math.max(1, Math.ceil(timeoutMs / 1000));
+    const connectSec = Math.min(10, maxSec);
+    const args = [
+      "--silent",
+      "--location",
+      "--compressed",
+      "--connect-timeout",
+      String(connectSec),
+      "--max-time",
+      String(maxSec),
+      "--user-agent",
+      USER_AGENT,
+      "--request",
+      method,
+    ];
     for (const [k, v] of Object.entries(headers)) {
       if (k.toLowerCase() !== "user-agent") args.push("--header", `${k}: ${v}`);
     }
@@ -127,15 +141,20 @@ function curlRequest(
   });
 }
 
+/** Firewall / bot-check HTTP statuses where retrying via curl's TLS stack often succeeds. */
+function isFirewallRetryStatus(status: number): boolean {
+  return status === 403 || status === 503 || status === 202;
+}
+
 /**
  * Every server-side request to a model site goes through here: fetch() with a
  * browser user agent and a timeout, retried with curl when the answer looks
- * like a firewall turning Node away (by default a 403, or fetch failing
+ * like a firewall turning Node away (by default 403/503/202, or fetch failing
  * outright). The curl answer is used when it is better than fetch's.
  */
 export async function httpRequest(
   url: string,
-  { retryIf = (r: HttpResponse) => r.status === 403, ...options }: RequestOptions & { retryIf?: (r: HttpResponse) => boolean } = {},
+  { retryIf = (r: HttpResponse) => isFirewallRetryStatus(r.status), ...options }: RequestOptions & { retryIf?: (r: HttpResponse) => boolean } = {},
 ): Promise<HttpResponse> {
   const { method = "GET", body, timeoutMs = 20_000 } = options;
   const headers = { "User-Agent": USER_AGENT, ...options.headers };
@@ -151,6 +170,10 @@ export async function httpRequest(
   } catch (err) {
     // A timeout won't go better with curl; anything else (TLS reset, ...) might.
     if (err instanceof Error && err.name === "TimeoutError") throw err;
+  }
+  if (process.env.ANYSTL_DISABLE_CURL_FALLBACK === "1") {
+    if (first) return first;
+    throw new Error(`${new URL(url).hostname} couldn't be reached`);
   }
   const retry = await curlRequest(url, { ...options, method, headers }).catch(() => null);
   if (retry && (!first || !retryIf(retry))) return retry;

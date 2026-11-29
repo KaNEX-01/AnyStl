@@ -2,14 +2,14 @@ import { Page } from "playwright";
 import { ModelResult, Platform } from "../types";
 import { formatsFromNames } from "../modelFormats";
 import { gotoPastChallenge } from "../browser";
-import { finalize, pageOffset, RESULT_LIMIT } from "./common";
+import { finalize, httpRequest, pageOffset, RESULT_LIMIT } from "./common";
 
 const PLATFORM: Platform = "thangs";
 const CARD_LINK = 'a[aria-label][href*="/3d-model/"]';
 const SEARCH_API = "https://thangs.com/api/models/v3/search-by-text";
 const DIRECT_HEADERS = {
   Accept: "application/json, text/plain, */*",
-  "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+  Referer: "https://thangs.com/",
 };
 
 interface ThangsApiHit {
@@ -33,7 +33,7 @@ interface ThangsApiResponse {
   results?: ThangsApiHit[];
 }
 
-export function mapThangsApiResults(data: ThangsApiResponse): ModelResult[] {
+function mapThangsApiResults(data: ThangsApiResponse): ModelResult[] {
   const hits = Array.isArray(data?.results) ? data.results : [];
   const out: ModelResult[] = [];
   for (const hit of hits) {
@@ -71,7 +71,8 @@ export function mapThangsApiResults(data: ThangsApiResponse): ModelResult[] {
 
 /**
  * Direct HTTP JSON call to Thangs v3 text search (~700 ms, no Playwright).
- * Returns null on HTTP/network failure so the caller falls back to Playwright.
+ * Uses httpRequest() so TLS/firewall rejections automatically retry via curl.
+ * Returns null on HTTP/network failure so the caller falls back to the browser.
  */
 export async function searchThangsApi(query: string, pageNo = 1): Promise<ModelResult[] | null> {
   const params = new URLSearchParams({
@@ -81,12 +82,12 @@ export async function searchThangsApi(query: string, pageNo = 1): Promise<ModelR
     scope: "all",
   });
   try {
-    const res = await fetch(`${SEARCH_API}?${params}`, {
+    const res = await httpRequest(`${SEARCH_API}?${params}`, {
       headers: DIRECT_HEADERS,
-      signal: AbortSignal.timeout(10_000),
+      timeoutMs: 10_000,
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as ThangsApiResponse;
+    if (res.status < 200 || res.status >= 300) return null;
+    const data = JSON.parse(res.body.toString("utf8")) as ThangsApiResponse;
     if (!Array.isArray(data?.results)) return null;
     return mapThangsApiResults(data);
   } catch {
@@ -116,8 +117,13 @@ async function scrapeListing(page: Page, url: string, offset = 0): Promise<Model
   let count = await countModels(page);
   for (let stalled = 0; count < wanted && stalled < 3; ) {
     await page.mouse.wheel(0, 4000);
-    await page.waitForTimeout(1200);
-    const next = await countModels(page);
+    let next = count;
+    const deadline = Date.now() + 1_400;
+    while (Date.now() < deadline) {
+      await page.waitForTimeout(250);
+      next = await countModels(page);
+      if (next > count) break;
+    }
     stalled = next > count ? 0 : stalled + 1;
     count = next;
   }

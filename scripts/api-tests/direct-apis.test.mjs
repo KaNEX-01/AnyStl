@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { setTestEnv } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
 const build = process.env.ANYSTL_TEST_BUILD;
+const { httpRequest } = require(path.join(build, 'scrapers/common.js'));
 const { searchMakerWorldApi } = require(path.join(build, 'scrapers/makerworld.js'));
 const { searchThangsApi } = require(path.join(build, 'scrapers/thangs.js'));
+const { searchPinshape } = require(path.join(build, 'scrapers/pinshape.js'));
+const { parseYeggiHtml, searchYeggiHttp } = require(path.join(build, 'scrapers/yeggi.js'));
 
 test('searchMakerWorldApi fetches direct JSON and maps formats, CC license, and AI flag', async () => {
   const realFetch = global.fetch;
@@ -91,4 +96,91 @@ test('searchThangsApi fetches direct v3 JSON and maps likes, downloads, formats 
   } finally {
     global.fetch = realFetch;
   }
+});
+
+test('httpRequest retries via curl on 403/503/202 WAF responses when enabled', async (t) => {
+  setTestEnv(t, 'ANYSTL_DISABLE_CURL_FALLBACK', undefined);
+  let sawCurlRequest = false;
+  const server = http.createServer((req, res) => {
+    sawCurlRequest = true;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, acceptEncoding: req.headers['accept-encoding'] || '' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(() => resolve())));
+  const { port } = server.address();
+
+  const realFetch = global.fetch;
+  global.fetch = async () => new Response('waf challenge', { status: 202 });
+  try {
+    const resp = await httpRequest(`http://127.0.0.1:${port}/test`);
+    assert.equal(sawCurlRequest, true);
+    assert.equal(resp.status, 200);
+    const parsed = JSON.parse(resp.body.toString('utf8'));
+    assert.equal(parsed.ok, true);
+    assert.match(parsed.acceptEncoding, /gzip|deflate|br/i);
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
+test('Pinshape extracts images regardless of attribute order and keeps results if trailing pages fail', async (t) => {
+  const htmlPage1 = `
+    <div class="card card-item">
+      <a href="/items/1234-cool-vase">
+        <img class="card-img-top lazy" data-src="//cdn.pinshape.com/vase.jpg" />
+      </a>
+      <h5 class="card-title">Cool Vase &amp; Pot</h5>
+      <span class="likes-count">1.2k</span>
+      <i class="bi-download"></i> 450
+    </div>
+  `;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).includes('page=1')) return new Response(htmlPage1, { status: 200 });
+    return new Response('server error', { status: 500 });
+  });
+  const results = await searchPinshape('vase', 1);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].title, 'Cool Vase & Pot');
+  assert.equal(results[0].thumbnail, 'https://cdn.pinshape.com/vase.jpg');
+  assert.equal(results[0].likes, 1200);
+  assert.equal(results[0].downloads, 450);
+});
+
+test('searchYeggiHttp parses HTML cards, extracts Free/Paid prices, skips covered sites, and returns null on challenge', async (t) => {
+  const html = `
+    <link rel="stylesheet" href="/yeggi.css">
+    <div class="item_1_A">
+      <a href="/goto/abc123">
+        <div class="item_2"><img src="https://img1.yeggi.com/vase1.jpg">
+        <div class="img-overlay">Download: <i>free</i><br>Website: <i>Cults</i></div></div>
+      </a>
+      <div class="item_3_B_2" id="1_txt"><span class="txt_tag_changer_1">Tags</span> Spiral &amp; Vase</div>
+    </div>
+    <div class="item_1_A">
+      <a href="/goto/def456">
+        <div class="item_2"><img src="https://img1.yeggi.com/vase2.jpg">
+        <div class="img-overlay">Download: <i>for sale</i><br>Website: <i>Gambody</i></div></div>
+      </a>
+      <div class="item_3_B_2" id="2_txt"><span class="txt_tag_changer_1">Tags</span> Paid Dragon</div>
+    </div>
+    <div class="item_1_A">
+      <a href="/goto/skip1">
+        <div class="item_2"><img src="https://img1.yeggi.com/skip.jpg">
+        <div class="img-overlay">Download: <i>free</i><br>Website: <i>Printables</i></div></div>
+      </a>
+      <div class="item_3_B_2" id="3_txt"><span class="txt_tag_changer_1">Tags</span> Covered Model</div>
+    </div>
+  `;
+  t.mock.method(globalThis, 'fetch', async () => new Response(html, { status: 200 }));
+  const results = await searchYeggiHttp('vase', 1);
+  assert.equal(results.length, 2);
+  assert.equal(results[0].title, 'Spiral & Vase');
+  assert.equal(results[0].via, 'Cults3D');
+  assert.equal(results[0].price, 'Free');
+  assert.equal(results[1].title, 'Paid Dragon');
+  assert.equal(results[1].via, 'Gambody');
+  assert.equal(results[1].price, 'Paid');
+
+  assert.equal(parseYeggiHtml('<title>Welcome to yeggi!</title><script>window._cf_chl_opt={};</script>'), null);
 });

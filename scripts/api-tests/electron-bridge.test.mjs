@@ -147,3 +147,45 @@ test("getSharedContext uses Electron bridge by default when available without la
     ["/page/create", "/page/title", "/page/close"],
   );
 });
+
+test("scraperBridge blocks fonts, media, and ad/analytics trackers while allowing site and bot-check traffic", (t) => {
+  const { shouldBlockScraperRequest } = require(path.resolve("desktop/scraperBridge.cjs"));
+
+  assert.equal(shouldBlockScraperRequest({ resourceType: "font", url: "https://makerworld.com/font.woff2" }), true);
+  assert.equal(shouldBlockScraperRequest({ resourceType: "media", url: "https://cdn.example.com/promo.mp4" }), true);
+  assert.equal(shouldBlockScraperRequest({ resourceType: "script", url: "https://www.googletagmanager.com/gtm.js" }), true);
+  assert.equal(shouldBlockScraperRequest({ resourceType: "xhr", url: "https://o123.ingest.sentry.io/api/1/envelope/" }), true);
+  assert.equal(browserMod.shouldBlockBrowserRequest("font", "https://makerworld.com/font.woff2"), true);
+  assert.equal(browserMod.shouldBlockBrowserRequest("script", "https://www.googletagmanager.com/gtm.js"), true);
+  assert.equal(browserMod.shouldBlockBrowserRequest("document", "https://www.yeggi.com/q/vase/"), false);
+  assert.equal(browserMod.shouldBlockBrowserRequest("script", "https://challenges.cloudflare.com/turnstile/v0/api.js"), false);
+
+  assert.equal(shouldBlockScraperRequest({ resourceType: "mainFrame", url: "https://www.cgtrader.com/search?keywords=vase" }), false);
+  assert.equal(shouldBlockScraperRequest({ resourceType: "script", url: "https://challenges.cloudflare.com/turnstile/v0/api.js" }), false);
+  assert.equal(shouldBlockScraperRequest({ resourceType: "subFrame", url: "https://geo.captcha-delivery.com/captcha/" }), false);
+  assert.equal(shouldBlockScraperRequest({ resourceType: "image", url: "https://media.cgtrader.com/thumb.jpg" }), false);
+
+  setTestEnv(t, "ANYSTL_BRIDGE_ALLOW_ALL_RESOURCES", "1");
+  assert.equal(shouldBlockScraperRequest({ resourceType: "font", url: "https://makerworld.com/font.woff2" }), false);
+});
+
+test("waitPastChallenge recognizes WAF/captcha DOM markers instead of returning empty", async () => {
+  assert.equal(browserMod.CHALLENGE_TITLE.test("Attention Required! | Cloudflare"), true);
+  assert.equal(browserMod.CHALLENGE_TITLE.test("Verify you are human"), true);
+  assert.equal(browserMod.CHALLENGE_TITLE.test("3D Models - CGTrader"), false);
+
+  const fakePage = {
+    async evaluate() {
+      return { found: false, title: "3D Models", complete: true, hasChallenge: true };
+    },
+    async title() {
+      return "3D Models";
+    },
+    async waitForTimeout() {},
+  };
+
+  await assert.rejects(
+    browserMod.waitPastChallenge(fakePage, ".card", 100),
+    /blocked by the site's bot check/i,
+  );
+});

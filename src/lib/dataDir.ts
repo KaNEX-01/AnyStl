@@ -13,3 +13,9 @@ export function appDataDir(): string {
   }
   return path.join(process.env.XDG_DATA_HOME || path.join(home, ".local", "share"), "anystl");
 }
+
+/** Per-user cache directory for thumbnails, sitemaps, and temporary slicer archives. */
+export function appCacheDir(...segments: string[]): string {
+  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+  return path.join(base, "anystl", ...segments);
+}

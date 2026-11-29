@@ -96,6 +96,51 @@ async function getBrowser(): Promise<Browser> {
   return browserInstance;
 }
 
+const BLOCKED_RESOURCE_TYPES = new Set(["font", "media"]);
+const BLOCKED_TRACKER_HOSTS = [
+  "googletagmanager.com",
+  "google-analytics.com",
+  "doubleclick.net",
+  "googlesyndication.com",
+  "googleadservices.com",
+  "adservice.google.com",
+  "connect.facebook.net",
+  "facebook.com",
+  "hotjar.com",
+  "clarity.ms",
+  "analytics.tiktok.com",
+  "ct.pinterest.com",
+  "taboola.com",
+  "outbrain.com",
+  "criteo.com",
+  "criteo.net",
+  "hs-scripts.com",
+  "hs-analytics.net",
+  "intercom.io",
+  "intercomcdn.com",
+  "sentry.io",
+  "datadoghq.com",
+  "segment.io",
+  "segment.com",
+  "mixpanel.com",
+  "amplitude.com",
+  "newrelic.com",
+  "nr-data.net",
+];
+
+/** True for non-essential resources (fonts, media, ad/analytics trackers) safe to drop during scraping. */
+export function shouldBlockBrowserRequest(resourceType: string, url: string): boolean {
+  if (process.env.ANYSTL_BRIDGE_ALLOW_ALL_RESOURCES === "1") return false;
+  if (BLOCKED_RESOURCE_TYPES.has(resourceType)) return true;
+  if (resourceType === "document") return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return BLOCKED_TRACKER_HOSTS.some((blocked) => host === blocked || host.endsWith(`.${blocked}`));
+  } catch {
+    return false;
+  }
+}
+
 /** Create a context that looks like a regular desktop Chrome. */
 async function createStealthContext(browser: Browser): Promise<BrowserContext> {
   // Claim the real Chrome version so the user agent matches the engine.
@@ -108,11 +153,21 @@ async function createStealthContext(browser: Browser): Promise<BrowserContext> {
       : process.platform === "darwin"
         ? "Macintosh; Intel Mac OS X 10_15_7"
         : "X11; Linux x86_64";
-  return browser.newContext({
+  const context = await browser.newContext({
     userAgent: `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`,
     viewport: { width: 1920, height: 1080 },
     locale: "en-US",
   });
+  if (typeof context.route === "function") {
+    await context.route("**/*", (route) => {
+      const req = route.request();
+      if (shouldBlockBrowserRequest(req.resourceType(), req.url())) {
+        return route.abort();
+      }
+      return route.continue();
+    });
+  }
+  return context;
 }
 
 let headfulBrowser: Browser | null = null;
@@ -168,9 +223,21 @@ export async function getSharedContext(): Promise<BrowserContext> {
   return contextInstance;
 }
 
-// Interstitial titles: Cloudflare, generic checks, Yeggi, and DataDome (which
-// titles its captcha page with just the bare domain, e.g. "turbosquid.com").
-const CHALLENGE_TITLE = /just a moment|checking your browser|please wait|loading https?:|请稍候|^[a-z0-9-]+\.(com|net|io)$/i;
+// Interstitial titles: Cloudflare, generic checks, AWS WAF, Yeggi, and DataDome
+// (which titles its captcha page with just the bare domain, e.g. "turbosquid.com").
+export const CHALLENGE_TITLE =
+  /just a moment|checking your browser|please wait|loading https?:|attention required|access denied|verify you are human|are you a robot|security check|human verification|ddos-guard|welcome to yeggi|请稍候|^[a-z0-9-]+\.(com|net|io)$/i;
+
+const CHALLENGE_DOM_SELECTOR = [
+  "#challenge-running",
+  "#challenge-stage",
+  "#cf-challenge-running",
+  'script[src*="cdn-cgi/challenge-platform"][src*="orchestrate/chl_page"]',
+  'iframe[src*="challenges.cloudflare.com"]',
+  'iframe[src*="captcha-delivery.com"]',
+  "#captcha-container",
+  '[id*="AwsWaf"]',
+].join(", ");
 
 /** How long a fully loaded, non-challenge page may show no results before it counts as empty. */
 const EMPTY_PAGE_GRACE_MS = 5_000;
@@ -184,19 +251,23 @@ const EMPTY_PAGE_GRACE_MS = 5_000;
 export async function waitPastChallenge(page: Page, selector: string, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let loadedSince: number | null = null;
+  let sawChallenge = false;
   while (Date.now() < deadline) {
     const state = await page
       .evaluate(
-        (sel) => ({
+        ({ sel, challengeSel }) => ({
           found: !!document.querySelector(sel),
           title: document.title,
           complete: document.readyState === "complete",
+          hasChallenge: !!document.querySelector(challengeSel),
         }),
-        selector,
+        { sel: selector, challengeSel: CHALLENGE_DOM_SELECTOR },
       )
       .catch(() => null); // mid-navigation (e.g. the check redirecting)
     if (state?.found) return;
-    if (state && state.complete && !CHALLENGE_TITLE.test(state.title)) {
+    const isChallenge = Boolean(state && (state.hasChallenge || CHALLENGE_TITLE.test(state.title)));
+    if (isChallenge) sawChallenge = true;
+    if (state && state.complete && !isChallenge) {
       loadedSince ??= Date.now();
       if (Date.now() - loadedSince >= EMPTY_PAGE_GRACE_MS) return;
     } else {
@@ -205,7 +276,7 @@ export async function waitPastChallenge(page: Page, selector: string, timeoutMs 
     await page.waitForTimeout(400);
   }
   const title = await page.title().catch(() => "");
-  if (CHALLENGE_TITLE.test(title)) {
+  if (sawChallenge || CHALLENGE_TITLE.test(title)) {
     throw new Error("blocked by the site's bot check, try again in a minute");
   }
   throw new Error("page didn't load in time");

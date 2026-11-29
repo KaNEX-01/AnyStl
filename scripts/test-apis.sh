@@ -82,5 +82,6 @@ export ANYSTL_TEST_BUILD="$scratch/compiled"
 if [[ "$mode" == live ]]; then
   node "$test_dir/run-live.mjs" "${files[@]}"
 else
+  export ANYSTL_DISABLE_CURL_FALLBACK=1
   node --test "${files[@]}"
 fi

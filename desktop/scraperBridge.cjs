@@ -9,6 +9,62 @@ const MAX_IDLE_WINDOWS = 2;
 const MAX_ACTIVE_WINDOWS = 8;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
+// Heavy non-essential resource types and pure ad/telemetry hosts that slow down
+// hidden scraper BrowserWindows without helping any site or bot check.
+const BLOCKED_RESOURCE_TYPES = new Set(["font", "media"]);
+const BLOCKED_TRACKER_HOSTS = [
+  "googletagmanager.com",
+  "google-analytics.com",
+  "doubleclick.net",
+  "googlesyndication.com",
+  "googleadservices.com",
+  "adservice.google.com",
+  "connect.facebook.net",
+  "facebook.com",
+  "hotjar.com",
+  "clarity.ms",
+  "analytics.tiktok.com",
+  "ct.pinterest.com",
+  "taboola.com",
+  "outbrain.com",
+  "criteo.com",
+  "criteo.net",
+  "hs-scripts.com",
+  "hs-analytics.net",
+  "intercom.io",
+  "intercomcdn.com",
+  "sentry.io",
+  "datadoghq.com",
+  "segment.io",
+  "segment.com",
+  "mixpanel.com",
+  "amplitude.com",
+  "newrelic.com",
+  "nr-data.net",
+];
+
+function isBlockedTrackerHost(hostname) {
+  const host = String(hostname || "").toLowerCase();
+  if (!host) return false;
+  for (const blocked of BLOCKED_TRACKER_HOSTS) {
+    if (host === blocked || host.endsWith(`.${blocked}`)) return true;
+  }
+  return false;
+}
+
+function shouldBlockScraperRequest(details) {
+  if (process.env.ANYSTL_BRIDGE_ALLOW_ALL_RESOURCES === "1") return false;
+  const rtype = normalizeResourceType(details && details.resourceType);
+  if (BLOCKED_RESOURCE_TYPES.has(rtype)) return true;
+  if (rtype === "mainFrame") return false;
+  try {
+    const parsed = new URL(String((details && details.url) || ""));
+    return isBlockedTrackerHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function buildCleanUserAgent() {
   const chrome = process.versions.chrome || "135.0.0.0";
   const osToken =
@@ -187,6 +243,10 @@ async function startScraperBridge() {
         }
       }
     }
+    if (shouldBlockScraperRequest(details)) {
+      callback({ cancel: true });
+      return;
+    }
     callback({});
   });
 
@@ -337,7 +397,7 @@ async function startScraperBridge() {
       const __fn = (${fnSource});
       return await __fn(${serializedArg});
     })()`;
-    const value = await safeExecuteJs(wc, script, 10_000);
+    const value = await safeExecuteJs(wc, script, 20_000);
     return { value };
   }
 
@@ -620,4 +680,4 @@ async function startScraperBridge() {
   return { url, token, close };
 }
 
-module.exports = { startScraperBridge };
+module.exports = { startScraperBridge, shouldBlockScraperRequest };

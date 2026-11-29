@@ -16,7 +16,7 @@ import { featuredGrabCad, searchGrabCad } from "./grabcad";
 import { featuredTinkercad, searchTinkercad } from "./tinkercad";
 import { featuredPinshape, searchPinshape } from "./pinshape";
 import { featuredThangs, searchThangs, searchThangsApi } from "./thangs";
-import { featuredYeggi, searchYeggi } from "./yeggi";
+import { featuredYeggi, searchYeggi, searchYeggiHttp } from "./yeggi";
 import { featuredNexprint, searchNexprint } from "./nexprint";
 import { featuredCgTrader, searchCgTrader, searchCgTraderApi } from "./cgtrader";
 import { featuredBlenderKit, searchBlenderKit } from "./blenderkit";
@@ -67,7 +67,10 @@ const SOURCE_TIMEOUT_MS = 30_000;
 const BREAKER_THRESHOLD = 3;
 const BREAKER_COOLDOWN_MS = 10 * 60 * 1000;
 const breaker = new Map<Platform, { failures: number; openUntil: number }>();
-const isBlockage = (err: unknown) => /bot check|timed out|didn't load/i.test(err instanceof Error ? err.message : String(err));
+const isBlockage = (err: unknown) =>
+  /bot check|timed out|didn't load|returned (?:403|429|503)|too many requests|access denied/i.test(
+    err instanceof Error ? err.message : String(err),
+  );
 
 const SOURCES: Source[] = [
   { platform: "makerworld", needsBrowser: true, search: searchMakerWorld, searchApi: searchMakerWorldApi, featured: featuredMakerWorld, warmupUrl: "https://makerworld.com/en" },
@@ -93,7 +96,7 @@ const SOURCES: Source[] = [
   { platform: "free3d", needsBrowser: true, headful: true, search: searchFree3d, featured: featuredFree3d, warmupUrl: "https://free3d.com/" },
   { platform: "cadnav", needsBrowser: false, search: (_, q, n) => searchCadNav(q, n), featured: featuredCadNav, checkQuery: "chair" },
   { platform: "nexprint", needsBrowser: false, search: (_, q, n) => searchNexprint(q, n), featured: featuredNexprint },
-  { platform: "yeggi", needsBrowser: true, search: searchYeggi, featured: featuredYeggi, warmupUrl: "https://www.yeggi.com/" },
+  { platform: "yeggi", needsBrowser: true, search: searchYeggi, searchApi: searchYeggiHttp, featured: featuredYeggi, warmupUrl: "https://www.yeggi.com/" },
 ];
 
 function searchSources(platforms?: Platform[]): Source[] {

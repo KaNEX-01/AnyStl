@@ -92,11 +92,15 @@ test('multi-slicer links and settings sanitization support OrcaSlicer, Bambu Stu
     onboardingDone: true,
     slicer: 'bambustudio',
     defaultPreset: 'printing',
+    searxngEnabled: false,
+    searxngUrl: '',
   });
-  assert.deepEqual(sanitizeSettings({ onboardingDone: 'yes', slicer: 'unknown', defaultPreset: 'nope' }), {
+  assert.deepEqual(sanitizeSettings({ onboardingDone: 'yes', slicer: 'unknown', defaultPreset: 'nope', searxngEnabled: true, searxngUrl: 'http://localhost:8888///' }), {
     onboardingDone: false,
     slicer: 'orcaslicer',
     defaultPreset: 'all',
+    searxngEnabled: true,
+    searxngUrl: 'http://localhost:8888',
   });
 
   const fastDisabled = disabledPlatformsForPreset('fast', ['printables', 'thingiverse', 'makerworld', 'yeggi']);
