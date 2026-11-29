@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { memo, useMemo, useState, useSyncExternalStore } from "react";
 import { ModelResult, SavedModel } from "@/lib/types";
 import { toggleSaved, useIsSaved } from "@/lib/useSaved";
 import { useDetails } from "@/lib/useDetails";
@@ -9,7 +9,7 @@ import { recordViewed, useIsViewed } from "@/lib/useViewed";
 import { PLATFORMS } from "@/lib/platforms";
 import { isEmbeddedOrca, resolveSlicerTarget, sendModelToOrca } from "@/lib/sendToOrca";
 import { SLICERS } from "@/lib/settings";
-import { useSettings } from "@/lib/useSettings";
+import { useSlicerSetting } from "@/lib/useSettings";
 import { PlatformBadge, SpoolDot } from "./PlatformIcon";
 import { CompareButton } from "./CompareButton";
 import { LogoLoader } from "./LogoLoader";
@@ -87,10 +87,12 @@ const CUBE = "M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4";
 /** License and file-type chips from the preview, listing or saved entry. */
 export function useBadges(model: ModelResult): { license?: string; formats: string[] } {
   const details = useDetails(model);
-  return {
-    license: model.license || details?.license,
-    formats: [...new Set([...(model.formats || []), ...(details?.formats || [])])],
-  };
+  const license = model.license || details?.license;
+  const formats = useMemo(
+    () => [...new Set([...(model.formats || []), ...(details?.formats || [])])],
+    [model.formats, details?.formats],
+  );
+  return { license, formats };
 }
 
 interface CardProps {
@@ -104,7 +106,7 @@ interface CardProps {
 const noSubscription = () => () => {};
 const notEmbedded = () => false;
 
-export function ModelCard({ model, selected, onSelect, onFindAlternatives }: CardProps) {
+export const ModelCard = memo(function ModelCard({ model, selected, onSelect, onFindAlternatives }: CardProps) {
   const selecting = selected !== undefined;
   const embedded = useSyncExternalStore(noSubscription, isEmbeddedOrca, notEmbedded);
   // Some thumbnails can't be loaded (removed, blocked, no image); show the
@@ -114,9 +116,9 @@ export function ModelCard({ model, selected, onSelect, onFindAlternatives }: Car
   const { license, formats } = useBadges(model);
   const saved = model as SavedModel;
   const viewed = useIsViewed(model.url);
-  const { settings } = useSettings();
-  const slicerInfo = SLICERS[settings.slicer];
-  const isDownloadMode = settings.slicer === "download";
+  const slicer = useSlicerSetting();
+  const slicerInfo = SLICERS[slicer];
+  const isDownloadMode = slicer === "download";
   const slicerTarget = !selecting && !embedded ? resolveSlicerTarget(model) : null;
   const siteName = model.via || PLATFORMS[model.platform].name;
   const [slicerState, setSlicerState] = useState<{
@@ -137,7 +139,7 @@ export function ModelCard({ model, selected, onSelect, onFindAlternatives }: Car
     }
     setSlicerState({ status: "busy" });
     try {
-      const result = await sendModelToOrca(model, settings.slicer);
+      const result = await sendModelToOrca(model, slicer);
       if (result.opened) {
         setSlicerState({
           status: "sent",
@@ -372,7 +374,7 @@ export function ModelCard({ model, selected, onSelect, onFindAlternatives }: Car
             {slicerState.copied ? "Download URL copied." : slicerState.note}
           </span>
           <div className="flex shrink-0 items-center gap-2">
-            {slicerState.fileUrl && (isEmbeddedOrca() || slicerState.status === "fallback") && (
+            {slicerState.fileUrl && slicerState.status === "fallback" && (
               <button type="button" onClick={copySlicerUrl} className="font-medium text-spool-accent-soft hover:underline">
                 Copy URL
               </button>
@@ -419,4 +421,4 @@ export function ModelCard({ model, selected, onSelect, onFindAlternatives }: Car
       )}
     </article>
   );
-}
+});

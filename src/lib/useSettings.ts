@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { AppSettings, DEFAULT_SETTINGS, sanitizeSettings } from "./settings";
+import { AppSettings, DEFAULT_SETTINGS, sanitizeSettings, SlicerId } from "./settings";
 
 export interface SettingsMetadata {
   dataDir?: string;
@@ -127,4 +127,12 @@ export function useSettings() {
     loadOnce();
   }, []);
   return state;
+}
+
+/** Narrow selector so ModelCard instances only re-render when the active slicer changes. */
+export function useSlicerSetting(): SlicerId {
+  useEffect(() => {
+    loadOnce();
+  }, []);
+  return useSyncExternalStore(subscribe, () => snapshot.settings.slicer, () => initial.settings.slicer);
 }

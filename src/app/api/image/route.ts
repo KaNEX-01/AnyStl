@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { appCacheDir } from "@/lib/dataDir";
 import { httpRequest, PROXIED_IMAGE_HOSTS as ALLOWED_HOSTS } from "@/lib/scrapers/common";
 
 export const dynamic = "force-dynamic";
-
-
 
 /** Identifies an image from its first bytes, for hosts that mislabel them. */
 function sniffImageType(data: Uint8Array): string | null {
@@ -21,28 +19,40 @@ function sniffImageType(data: Uint8Array): string | null {
 
 // Thumbnails are cached on disk so repeat searches don't re-download them —
 // bursts of image requests are what gets an IP rate-limited.
-const CACHE_DIR = path.join(
-  process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
-  "anystl",
-  "images",
-);
+const CACHE_DIR = appCacheDir("images");
 
 // At most this many upstream fetches per host at once.
 const MAX_PER_HOST = 4;
 const active = new Map<string, number>();
 const waiting = new Map<string, Array<() => void>>();
+const inFlight = new Map<string, Promise<{ data: Uint8Array<ArrayBuffer>; type: string } | null>>();
 
 async function withHostSlot<T>(host: string, fn: () => Promise<T>): Promise<T> {
   if ((active.get(host) || 0) >= MAX_PER_HOST) {
-    await new Promise<void>((resolve) => waiting.set(host, [...(waiting.get(host) || []), resolve]));
+    await new Promise<void>((resolve) => {
+      const queue = waiting.get(host);
+      if (queue) queue.push(resolve);
+      else waiting.set(host, [resolve]);
+    });
   }
   active.set(host, (active.get(host) || 0) + 1);
   try {
     return await fn();
   } finally {
-    active.set(host, (active.get(host) || 1) - 1);
-    waiting.get(host)?.shift()?.();
+    const remaining = (active.get(host) || 1) - 1;
+    if (remaining <= 0) active.delete(host);
+    else active.set(host, remaining);
+    const queue = waiting.get(host);
+    const next = queue?.shift();
+    if (queue && queue.length === 0) waiting.delete(host);
+    next?.();
   }
+}
+
+async function writeAtomic(filePath: string, data: Uint8Array | string): Promise<void> {
+  const tmp = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  await fs.writeFile(tmp, data);
+  await fs.rename(tmp, filePath);
 }
 
 function imageResponse(body: BodyInit, type: string) {
@@ -73,19 +83,26 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const result = await withHostSlot(target.hostname, async () => {
-      const upstream = await httpRequest(target.href, { headers: { Accept: "image/*" } });
-      if (upstream.status !== 200) return null;
-      const data = new Uint8Array(upstream.body);
-      const type = upstream.contentType.startsWith("image/") ? upstream.contentType : sniffImageType(data);
-      return type ? { data, type } : null;
-    });
+    let pending = inFlight.get(key);
+    if (!pending) {
+      pending = withHostSlot(target.hostname, async () => {
+        const upstream = await httpRequest(target.href, { headers: { Accept: "image/*" } });
+        if (upstream.status !== 200) return null;
+        const data = new Uint8Array(upstream.body);
+        const type = upstream.contentType.startsWith("image/") ? upstream.contentType : sniffImageType(data);
+        if (!type) return null;
+        await fs.mkdir(CACHE_DIR, { recursive: true });
+        await Promise.all([writeAtomic(file, data), writeAtomic(`${file}.type`, type)]).catch(() => {});
+        return { data, type };
+      }).finally(() => {
+        inFlight.delete(key);
+      });
+      inFlight.set(key, pending);
+    }
+    const result = await pending;
     if (!result) {
       return new NextResponse("Upstream error", { status: 502 });
     }
-
-    await fs.mkdir(CACHE_DIR, { recursive: true });
-    await Promise.all([fs.writeFile(file, result.data), fs.writeFile(`${file}.type`, result.type)]).catch(() => {});
     return imageResponse(result.data, result.type);
   } catch {
     return new NextResponse("Upstream error", { status: 502 });

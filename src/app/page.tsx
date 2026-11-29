@@ -12,6 +12,7 @@ import { LogoLoader } from "@/components/LogoLoader";
 import { LogoMark } from "@/components/LogoMark";
 import { sortResults } from "@/lib/sorting";
 import { applyFilters, DEFAULT_FILTERS, mergeDuplicates, parseQuery, ResultFilters } from "@/lib/filters";
+import { isEmbeddedOrca } from "@/lib/sendToOrca";
 import { streamSearch } from "@/lib/searchStream";
 import { readUrlState, writeUrlState } from "@/lib/urlState";
 import { onSourcesChanged, useSourceFilter } from "@/lib/useSourceFilter";
@@ -20,7 +21,6 @@ import { ModelResult, Platform, SearchStreamEvent, SortOption } from "@/lib/type
 
 const SUGGESTIONS = ["benchy", "articulated dragon", "gridfinity", "phone stand", "cable clip"];
 const EMBEDDED_BATCH = 24;
-const isEmbedded = () => document.documentElement.hasAttribute("data-orca-theme");
 const noSubscription = () => () => {};
 const notEmbedded = () => false;
 
@@ -37,7 +37,7 @@ export default function Home() {
   const [sortBy, setSortBy] = useState<SortOption>("fair");
   const [filters, setFilters] = useState<ResultFilters>(DEFAULT_FILTERS);
   const [columns, setColumns] = useState(4);
-  const embedded = useSyncExternalStore(noSubscription, isEmbedded, notEmbedded);
+  const embedded = useSyncExternalStore(noSubscription, isEmbeddedOrca, notEmbedded);
   const [visibleLimit, setVisibleLimit] = useState(EMBEDDED_BATCH);
   // The query as typed, including "-word" exclusions.
   const [query, setQuery] = useState("");
@@ -56,11 +56,11 @@ export default function Home() {
   const seenUrlsRef = useRef(new Set<string>());
 
   const { available, enabled } = useSourceFilter();
-  const { excludes } = useMemo(() => parseQuery(query), [query]);
+  const { search: parsedSearch, excludes } = useMemo(() => parseQuery(query), [query]);
+  const enabledSet = useMemo(() => new Set(enabled), [enabled]);
 
   const allResults = useMemo(() => pages.flat(), [pages]);
   const shownResults = useMemo(() => {
-    const enabledSet = new Set(enabled);
     const visible = (list: ModelResult[]) =>
       applyFilters(list.filter((r) => enabledSet.has(r.platform)), filters, excludes);
     const sorted =
@@ -68,7 +68,11 @@ export default function Home() {
         ? pages.flatMap((p) => sortResults(visible(p), "fair"))
         : sortResults(visible(allResults), sortBy);
     return filters.mergeDuplicates ? mergeDuplicates(sorted) : sorted;
-  }, [pages, allResults, enabled, filters, excludes, sortBy]);
+  }, [pages, allResults, enabledSet, filters, excludes, sortBy]);
+  const visibleModels = useMemo(
+    () => (embedded ? shownResults.slice(0, visibleLimit) : shownResults),
+    [embedded, shownResults, visibleLimit],
+  );
 
   const platformCounts = useMemo(
     () =>
@@ -84,13 +88,22 @@ export default function Home() {
   );
   // TraceParts only covers the configured catalog. Offer its wider search if
   // there were no catalog matches, but not just because the next page is empty.
-  const searchedPlatforms = enabled.filter((p) => p === "traceparts"
-    ? !!platformCounts[p]
-    : (states[p] === "ok" || states[p] === "empty"));
-  const pendingCount = Object.values(states).filter((s) => s === "pending").length;
-  const totalSources = Object.keys(states).length;
-  const answeredCount = totalSources - pendingCount;
-  const progressPct = totalSources > 0 ? Math.round((answeredCount / totalSources) * 100) : 0;
+  const searchedPlatforms = useMemo(
+    () =>
+      enabled.filter((p) => (p === "traceparts" ? !!platformCounts[p] : states[p] === "ok" || states[p] === "empty")),
+    [enabled, platformCounts, states],
+  );
+  const { totalSources, answeredCount, progressPct } = useMemo(() => {
+    const vals = Object.values(states);
+    const total = vals.length;
+    const pending = vals.filter((s) => s === "pending").length;
+    const answered = total - pending;
+    return {
+      totalSources: total,
+      answeredCount: answered,
+      progressPct: total > 0 ? Math.round((answered / total) * 100) : 0,
+    };
+  }, [states]);
 
   // Let the server get past sites' bot checks while the user is still typing.
   useEffect(() => {
@@ -118,7 +131,7 @@ export default function Home() {
   ) => {
     setStates((prev) => ({ ...prev, ...Object.fromEntries(sources.map((p) => [p, "pending"])) }));
     const all = sources.length === available.length;
-    const inWebView = isEmbedded();
+    const inWebView = isEmbeddedOrca();
     const deadline = inWebView ? AbortSignal.timeout(45_000) : undefined;
     try {
       await streamSearch(
@@ -274,7 +287,7 @@ export default function Home() {
   const handleLoadMore = async () => {
     const controller = abortRef.current;
     if (!controller || loadingMore) return;
-    const sources = activeSources.filter((p) => enabled.includes(p));
+    const sources = activeSources.filter((p) => enabledSet.has(p));
     const nextPage = page + 1;
     setLoadingMore(true);
     setMoreError(null);
@@ -284,7 +297,7 @@ export default function Home() {
     const done = new Set<Platform>();
     let added = 0;
     try {
-      await runPage(parseQuery(query).search, nextPage, sources, controller, (event, fresh) => {
+      await runPage(parsedSearch, nextPage, sources, controller, (event, fresh) => {
         added += fresh.length;
         if (event.status === "empty" || (event.status === "ok" && fresh.length === 0)) done.add(event.platform);
       });
@@ -300,7 +313,7 @@ export default function Home() {
     }
   };
 
-  const canLoadMore = !isLoading && activeSources.some((p) => enabled.includes(p));
+  const canLoadMore = !isLoading && activeSources.some((p) => enabledSet.has(p));
 
   // Infinite scroll: load the next page when the end of the grid comes into view.
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -442,13 +455,13 @@ export default function Home() {
               <FilterBar value={filters} onChange={setFilters} excludes={excludes} centered />
               {error ? <p className="text-sm text-[#FCA5A5]">{error}</p>
                 : <p className="text-sm text-spool-muted">No results found. Try a different search term.</p>}
-              <ExternalSearchLinks query={parseQuery(query).search} failed={failedSources} searched={searchedPlatforms} />
+              <ExternalSearchLinks query={parsedSearch} failed={failedSources} searched={searchedPlatforms} />
             </div>
           )}
 
           {allResults.length > 0 && (
             <>
-              {!isLoading && <ExternalSearchLinks query={parseQuery(query).search} failed={failedSources} searched={searchedPlatforms} />}
+              {!isLoading && <ExternalSearchLinks query={parsedSearch} failed={failedSources} searched={searchedPlatforms} />}
 
               {hiddenByFilters && (
                 <p className="py-12 text-center text-sm text-spool-muted">
@@ -456,7 +469,7 @@ export default function Home() {
                 </p>
               )}
 
-              {hasResults && <ModelGrid models={embedded ? shownResults.slice(0, visibleLimit) : shownResults} columns={columns} />}
+              {hasResults && <ModelGrid models={visibleModels} columns={columns} />}
 
               <div ref={sentinelRef} className="flex flex-col items-center gap-2 pt-4">
                 {loadingMore ? (

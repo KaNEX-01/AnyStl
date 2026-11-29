@@ -1,21 +1,32 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { ModelDetails, ModelResult } from "./types";
 
 // Details fetched for the quick preview, kept for the session so cards can
 // show license / file-type badges for models already looked at.
 const details = new Map<string, ModelDetails>();
 const inFlight = new Map<string, Promise<ModelDetails>>();
-const listeners = new Set<() => void>();
+const listenersByUrl = new Map<string, Set<() => void>>();
 
-function notify() {
-  listeners.forEach((l) => l());
+function notifyUrl(url: string) {
+  const subs = listenersByUrl.get(url);
+  if (!subs) return;
+  subs.forEach((l) => l());
 }
 
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+function subscribeUrl(url: string | undefined, listener: () => void) {
+  if (!url) return () => {};
+  let subs = listenersByUrl.get(url);
+  if (!subs) {
+    subs = new Set();
+    listenersByUrl.set(url, subs);
+  }
+  subs.add(listener);
+  return () => {
+    subs!.delete(listener);
+    if (subs!.size === 0) listenersByUrl.delete(url);
+  };
 }
 
 function fetchDetails(model: ModelResult): Promise<ModelDetails> {
@@ -33,7 +44,7 @@ function fetchDetails(model: ModelResult): Promise<ModelDetails> {
       .then((d) => {
         details.set(model.url, d);
         inFlight.delete(model.url);
-        notify();
+        notifyUrl(model.url);
         return d;
       });
     inFlight.set(model.url, pending);
@@ -44,6 +55,7 @@ function fetchDetails(model: ModelResult): Promise<ModelDetails> {
 /** Details for `model` once known; `load` starts fetching them. */
 export function useDetails(model: ModelResult | null, load = false): ModelDetails | undefined {
   const url = model?.url;
+  const subscribe = useCallback((listener: () => void) => subscribeUrl(url, listener), [url]);
   const entry = useSyncExternalStore(
     subscribe,
     () => (url ? details.get(url) : undefined),

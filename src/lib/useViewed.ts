@@ -7,7 +7,6 @@ import { ModelResult } from "./types";
 // in the preview), newest first. Kept in this browser only, like search history.
 const STORAGE_KEY = "anystl-viewed";
 const MAX_VIEWED = 500;
-const VIEWED_EVENT = "anystl-viewed-change";
 
 export interface ViewedModel extends ModelResult {
   viewedAt: number;
@@ -17,6 +16,15 @@ const EMPTY: ViewedModel[] = [];
 let cachedRaw: string | null = null;
 let cachedList: ViewedModel[] = EMPTY;
 let cachedUrls = new Set<string>();
+const listeners = new Set<() => void>();
+
+function emitViewed() {
+  listeners.forEach((l) => l());
+}
+
+function onStorageEvent(e: StorageEvent) {
+  if (e.key === null || e.key === STORAGE_KEY) emitViewed();
+}
 
 function readViewed(): ViewedModel[] {
   if (typeof window === "undefined") return EMPTY;
@@ -36,19 +44,27 @@ function readViewed(): ViewedModel[] {
 
 function write(list: ViewedModel[]) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    const raw = JSON.stringify(list);
+    localStorage.setItem(STORAGE_KEY, raw);
+    cachedRaw = raw;
+    cachedList = list;
+    cachedUrls = new Set(list.map((m) => m.url));
   } catch (err) {
     console.error(err);
   }
-  window.dispatchEvent(new Event(VIEWED_EVENT));
+  emitViewed();
 }
 
 function subscribe(callback: () => void): () => void {
-  window.addEventListener("storage", callback);
-  window.addEventListener(VIEWED_EVENT, callback);
+  if (listeners.size === 0 && typeof window !== "undefined") {
+    window.addEventListener("storage", onStorageEvent);
+  }
+  listeners.add(callback);
   return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener(VIEWED_EVENT, callback);
+    listeners.delete(callback);
+    if (listeners.size === 0 && typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorageEvent);
+    }
   };
 }
 

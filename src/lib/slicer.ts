@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { getSharedContext } from "./browser";
+import { appCacheDir } from "./dataDir";
 import { fetchJson, httpRequest, USER_AGENT } from "./scrapers/common";
 import { Platform } from "./types";
 
@@ -24,11 +24,7 @@ interface RemoteFile {
   archive?: boolean;
 }
 
-const CACHE_DIR = path.join(
-  process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"),
-  "anystl",
-  "slicer",
-);
+const CACHE_DIR = appCacheDir("slicer");
 /** Prepared files are only needed until OrcaSlicer has fetched them. */
 const KEEP_MS = 60 * 60 * 1000;
 const MAX_FILES = 40;

@@ -213,6 +213,20 @@ async function grabCadDetails(url: string): Promise<ModelDetails | null> {
 
 const cache = new Map<string, { at: number; details: ModelDetails }>();
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 500;
+
+function rememberDetails(url: string, details: ModelDetails) {
+  const now = Date.now();
+  cache.delete(url);
+  cache.set(url, { at: now, details });
+  if (cache.size <= MAX_CACHE_ENTRIES) return;
+  for (const [k, v] of cache) {
+    if (now - v.at >= CACHE_TTL_MS || cache.size > MAX_CACHE_ENTRIES) {
+      cache.delete(k);
+    }
+    if (cache.size <= MAX_CACHE_ENTRIES) break;
+  }
+}
 
 export async function getDetails(url: string, platform: Platform): Promise<ModelDetails> {
   if (platform === "traceparts") {
@@ -244,6 +258,6 @@ export async function getDetails(url: string, platform: Platform): Promise<Model
       return src;
     }
   });
-  if (!details.error) cache.set(url, { at: Date.now(), details });
+  if (!details.error) rememberDetails(url, details);
   return details;
 }
