@@ -24,6 +24,7 @@ extraResources:
       - "**/*"
 linux:
   executableName: anystl
+  maintainer: "KaNEX-01 <KaNEX-01@users.noreply.github.com>"
   category: Graphics
   icon: desktop/icons/128x128@2x.png
   desktop:

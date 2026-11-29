@@ -2,7 +2,7 @@
 // desktop release (Windows installer/portable & Linux AppImage/deb/tar.gz).
 // Electron ships both Node.js and Chromium (via the hidden BrowserWindow
 // scraper bridge), so neither a Node binary nor Playwright is bundled.
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,9 +37,40 @@ if (existsSync(publicDir)) {
 
 // Packaged Electron releases run scraping through Electron's built-in hidden
 // BrowserWindow bridge, so never bundle Electron, electron-builder, or
-// Playwright inside resources/app/node_modules.
+// Playwright inside resources/app/node_modules (nor Turbopack's hashed
+// symlinks under .next/node_modules, which would break 7-Zip on Windows).
 for (const excluded of ["electron", "electron-builder", "playwright", "playwright-core"]) {
   rmSync(path.join(appDest, "node_modules", excluded), { recursive: true, force: true });
 }
+
+const nextNodeModules = path.join(appDest, ".next", "node_modules");
+if (existsSync(nextNodeModules)) {
+  for (const entry of readdirSync(nextNodeModules)) {
+    if (/^(?:electron|playwright)(?:[-@].*)?$/i.test(entry)) {
+      rmSync(path.join(nextNodeModules, entry), { recursive: true, force: true });
+    }
+  }
+}
+
+// Prune any dangling symlinks so archive tools (7za on Windows) never fail.
+function pruneBrokenSymlinks(dir) {
+  for (const entry of readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    let lst;
+    try {
+      lst = lstatSync(full);
+    } catch {
+      continue;
+    }
+    if (lst.isSymbolicLink()) {
+      if (!existsSync(full)) {
+        rmSync(full, { force: true });
+      }
+    } else if (lst.isDirectory()) {
+      pruneBrokenSymlinks(full);
+    }
+  }
+}
+pruneBrokenSymlinks(appDest);
 
 console.log("Desktop bundle ready in desktop/resources/app (pure Electron runtime + scraper bridge).");
