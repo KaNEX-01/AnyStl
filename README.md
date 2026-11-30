@@ -33,6 +33,20 @@ Download the latest release from [GitHub Releases](https://github.com/KaNEX-01/A
 - **Windows:** run `AnyStl_*_x64-setup.exe` (installs to your **Start Menu** & **Desktop**, no admin rights needed) or unzip `AnyStl_*_x64.zip` and launch `AnyStl.exe`.
 - **Linux:** install `AnyStl_*_x64.deb` (adds **AnyStl** to your **App Launcher** / application menu), run `AnyStl_*_x64.AppImage`, or extract `AnyStl_*_x64.tar.gz`.
 
+### Run in Browser (ZIP — CMD / Terminal)
+
+Prefer running AnyStl directly in your web browser without installing the desktop app or Git?
+
+1. Download the [Source ZIP](https://github.com/KaNEX-01/AnyStl/archive/refs/heads/main.zip) (**Code → Download ZIP**) and extract it.
+2. Open the extracted folder and run:
+   - **Windows (CMD / double-click):** double-click `start.cmd` *(or run `start.cmd` in CMD — automatically installs Node.js & dependencies on first run)*
+   - **Linux / macOS (Terminal):**
+     ```bash
+     chmod +x start.sh && ./start.sh
+     ```
+     *(requires Node.js 20+)*
+3. AnyStl opens automatically at **`http://localhost:3000`** in your browser. Closing the tab stops the server.
+
 ### Install App Launcher from Source
 
 ```bash
@@ -43,7 +57,6 @@ cd AnyStl
 - **Linux App Launcher (`.desktop` entry + `~/.local/bin/anystl`):** `npm run desktop:install-linux` *(requires Node.js 20+)*
 - **Windows App Launcher (Start Menu & Desktop shortcut):** `powershell -ExecutionPolicy Bypass -File desktop\install-windows.ps1 -DesktopShortcut`
 - **Run Desktop App directly from source:** `npm install && npm run desktop:start`
-- **Browser only (no desktop build):** run `start.cmd` (Windows) or `./start.sh` (Linux/macOS, Node.js 20+) → opens `http://localhost:3000`.
 
 ## Supported Sources
 
