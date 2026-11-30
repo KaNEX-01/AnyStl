@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { searxngBaseUrl } from "@/lib/scrapers/searxng";
+import { isSearxngActive } from "@/lib/scrapers/searxng";
 import { isSearchPresetId, isSlicerId, normalizeSearxngUrl, AppSettings } from "@/lib/settings";
 import { getSettings, saveSettings, settingsDataDir } from "@/lib/settingsStore";
 import { isLoopbackHost, isLoopbackOrigin } from "@/lib/slicerOpen";
@@ -18,7 +18,7 @@ function configuredApis() {
         process.env.TRACEPARTS_CLASSIFICATION_CODE?.trim() &&
         process.env.TRACEPARTS_EASYLINK_ID?.trim(),
     ),
-    searxng: Boolean(searxngBaseUrl()),
+    searxng: isSearxngActive(),
     noBrowser: process.env.ANYSTL_NO_BROWSER?.trim() === "1",
   };
 }

@@ -22,11 +22,12 @@ export async function GET(request: NextRequest) {
     ?.split(",")
     .filter((p): p is Platform => p in PLATFORMS);
 
-  const run = async (send: (event: SearchStreamEvent) => void) => {
+  const run = async (send: (event: SearchStreamEvent) => void, signal?: AbortSignal) => {
     try {
-      await searchStream(query, page, sources, (outcome) => send({ type: "source", ...outcome }));
-      send({ type: "done", page });
+      await searchStream(query, page, sources, (outcome) => send({ type: "source", ...outcome }), signal);
+      if (!signal?.aborted) send({ type: "done", page });
     } catch (error) {
+      if (signal?.aborted) return;
       console.error("Search failed:", error);
       send({ type: "error", error: `Search failed: ${error}` });
     }
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
   // for WebViews that stall when reading the streamed response.
   if (request.nextUrl.searchParams.get("buffered") === "1") {
     const events: SearchStreamEvent[] = [];
-    await run((event) => events.push(event));
+    await run((event) => events.push(event), request.signal);
     const body = JSON.stringify(events);
     return new Response(body, {
       headers: {
@@ -48,22 +49,35 @@ export async function GET(request: NextRequest) {
   }
 
   const encoder = new TextEncoder();
+  const streamAbort = new AbortController();
+  const onRequestAbort = () => streamAbort.abort();
+  request.signal.addEventListener("abort", onRequestAbort, { once: true });
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       let open = true;
       const send = (event: SearchStreamEvent) => {
-        if (!open) return;
+        if (!open || streamAbort.signal.aborted) return;
         try {
           controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
         } catch {
           open = false; // the client went away
+          streamAbort.abort();
         }
       };
       try {
-        await run(send);
+        await run(send, streamAbort.signal);
       } finally {
-        if (open) controller.close();
+        request.signal.removeEventListener("abort", onRequestAbort);
+        if (open) {
+          try {
+            controller.close();
+          } catch {}
+        }
       }
+    },
+    cancel() {
+      streamAbort.abort();
     },
   });
 

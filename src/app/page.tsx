@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { SearchBar } from "@/components/SearchBar";
+import { SearxngToggle } from "@/components/SearxngToggle";
 import { ModelGrid } from "@/components/ModelGrid";
 import { SearchHistory, addToHistory } from "@/components/SearchHistory";
 import { SortDropdown } from "@/components/SortDropdown";
@@ -54,6 +55,7 @@ export default function Home() {
   const queryRef = useRef("");
   const searchedSourcesRef = useRef<Platform[]>([]);
   const seenUrlsRef = useRef(new Set<string>());
+  const searchStartRef = useRef<number>(0);
 
   const { available, enabled } = useSourceFilter();
   const { search: parsedSearch, excludes } = useMemo(() => parseQuery(query), [query]);
@@ -171,6 +173,19 @@ export default function Home() {
     }
   };
 
+  const handleCancelSearch = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    if (searchStartRef.current > 0) {
+      setSearchTime((performance.now() - searchStartRef.current) / 1000);
+    }
+    setIsLoading(false);
+    setLoadingMore(false);
+    setStates((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([, s]) => s !== "pending")) as States,
+    );
+  };
+
   const handleResetHome = () => {
     abortRef.current?.abort();
     queryRef.current = "";
@@ -221,6 +236,7 @@ export default function Home() {
     writeUrlState({ query: raw, sort: sortBy, filters }, push);
     addToHistory(raw);
     const start = performance.now();
+    searchStartRef.current = start;
 
     const exhausted = new Set<Platform>();
     try {
@@ -235,6 +251,20 @@ export default function Home() {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       if (abortRef.current === controller) setIsLoading(false);
+    }
+  };
+
+  const handleSearxngToggled = (nextEnabled: boolean) => {
+    const q = queryRef.current;
+    if (!q) return;
+    const allSelected = enabled.length === available.length;
+    if (allSelected) {
+      handleSearch(q, undefined, false);
+    } else {
+      const nextSources = nextEnabled
+        ? Array.from(new Set<Platform>([...enabled, "cults3d"]))
+        : enabled.filter((p) => p !== "cults3d");
+      handleSearch(q, nextSources.length ? nextSources : undefined, false);
     }
   };
 
@@ -356,13 +386,21 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="w-full max-w-[680px]">
+          <div className="flex w-full max-w-[680px] flex-col items-center gap-3">
             <SearchBar
               variant="hero"
               onSearch={(q) => handleSearch(q)}
+              onCancel={handleCancelSearch}
               isLoading={isLoading}
+              activeQuery={query}
               initialQuery={query}
             />
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <SearxngToggle />
+              <span className="text-[11px] text-spool-dim">
+                Unlocks Cults3D &amp; fast search for bot-checked sites
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-col items-center gap-3">
@@ -398,10 +436,13 @@ export default function Home() {
                 <SearchBar
                   variant="compact"
                   onSearch={(q) => handleSearch(q)}
+                  onCancel={handleCancelSearch}
                   isLoading={isLoading}
+                  activeQuery={query}
                   initialQuery={query}
                 />
               </div>
+              <SearxngToggle compact onToggled={handleSearxngToggled} />
               {allResults.length > 0 && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 lg:ml-auto">
                   <p className="text-xs text-spool-muted">

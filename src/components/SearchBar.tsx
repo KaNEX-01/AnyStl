@@ -5,7 +5,9 @@ import { LogoLoader } from "./LogoLoader";
 
 interface Props {
   onSearch: (query: string) => void;
+  onCancel?: () => void;
   isLoading: boolean;
+  activeQuery?: string;
   initialQuery?: string;
   variant?: "hero" | "compact";
   placeholder?: string;
@@ -13,7 +15,9 @@ interface Props {
 
 export function SearchBar({
   onSearch,
+  onCancel,
   isLoading,
+  activeQuery,
   initialQuery,
   variant = "compact",
   placeholder,
@@ -51,9 +55,15 @@ export function SearchBar({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  const trimmed = query.trim();
+  const activeTrimmed = (activeQuery ?? initialQuery ?? "").trim();
+  const hasNewQuery = trimmed.length > 0 && trimmed !== activeTrimmed;
+  // Show Stop only while the currently running query hasn't been edited.
+  // As soon as the user types a new query, switch immediately to an enabled Search button.
+  const showStop = isLoading && Boolean(onCancel) && !hasNewQuery;
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = query.trim();
     if (trimmed) onSearch(trimmed);
   };
 
@@ -104,7 +114,7 @@ export function SearchBar({
           /
         </kbd>
       )}
-      {query && !isLoading && (
+      {query && (
         <button
           type="button"
           onClick={() => {
@@ -118,19 +128,30 @@ export function SearchBar({
           ×
         </button>
       )}
-      <button
-        type="submit"
-        disabled={isLoading || !query.trim()}
-        aria-busy={isLoading}
-        // Stays at full strength while searching so the loader reads; only an
-        // empty box greys it out.
-        className={`flex shrink-0 items-center gap-2 rounded-full bg-spool-accent font-semibold text-spool-side transition-colors hover:bg-[#ff8d3a] disabled:cursor-not-allowed ${
-          isHero ? "h-10 px-5 text-[14px]" : "h-8 px-4 text-[13px]"
-        } ${isLoading ? "" : "disabled:opacity-40"}`}
-      >
-        {isLoading && <LogoLoader size={isHero ? 17 : 15} color="currentColor" />}
-        {isLoading ? "Searching" : "Search"}
-      </button>
+      {showStop ? (
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="Stop active search"
+          title="Stop active search (or type a new query to search immediately)"
+          className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-spool-accent/60 bg-spool-chip font-semibold text-spool-text transition-colors hover:border-spool-accent hover:bg-spool-accent/20 ${
+            isHero ? "h-10 px-5 text-[14px]" : "h-8 px-4 text-[13px]"
+          }`}
+        >
+          <LogoLoader size={isHero ? 16 : 14} color="currentColor" />
+          Stop
+        </button>
+      ) : (
+        <button
+          type="submit"
+          disabled={!trimmed}
+          className={`flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-spool-accent font-semibold text-spool-side transition-colors hover:bg-[#ff8d3a] disabled:cursor-not-allowed disabled:opacity-40 ${
+            isHero ? "h-10 px-5 text-[14px]" : "h-8 px-4 text-[13px]"
+          }`}
+        >
+          Search
+        </button>
+      )}
     </form>
   );
 }

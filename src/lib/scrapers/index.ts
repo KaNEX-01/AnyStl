@@ -30,7 +30,7 @@ import { featuredFree3d, searchFree3d } from "./free3d";
 import { searchCults3d } from "./cults3d";
 import { searchWikimedia } from "./wikimedia";
 import { searchTraceParts } from "./traceparts";
-import { searchViaSearxng, searxngBaseUrl, supportsSearxng } from "./searxng";
+import { isSearxngActive, searchViaSearxng, supportsSearxng } from "./searxng";
 
 export interface SearchResult {
   results: ModelResult[];
@@ -106,32 +106,67 @@ function searchSources(platforms?: Platform[]): Source[] {
 
 type WithPage = (task: (page: Page) => Promise<ModelResult[]>) => Promise<ModelResult[]>;
 
-async function searchSource(source: Source, withPage: WithPage, query: string, pageNo: number): Promise<ModelResult[]> {
+async function searchSource(
+  source: Source,
+  withPage: WithPage,
+  query: string,
+  pageNo: number,
+  signal?: AbortSignal,
+): Promise<ModelResult[]> {
+  if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
   const results = await source.searchApi?.(query, pageNo);
   if (results !== null && results !== undefined) return results;
 
-  // Cults3D without API credentials can still use an opt-in SearXNG instance.
+  const searxActive = isSearxngActive();
+
+  // Cults3D without API credentials can still use SearXNG mode.
   if (source.platform === "cults3d" && !process.env.CULTS3D_API_KEY?.trim()) {
-    const viaSearxng = await searchViaSearxng("cults3d", query, pageNo);
+    const viaSearxng = await searchViaSearxng("cults3d", query, pageNo, signal);
     if (viaSearxng !== null) return viaSearxng;
   }
 
-  // In API-only mode (ANYSTL_NO_BROWSER=1), never launch Playwright; use SearXNG if configured.
+  // In API-only mode (ANYSTL_NO_BROWSER=1), never launch Playwright; use SearXNG if active.
   if (source.needsBrowser && noBrowserMode()) {
-    const viaSearxng = await searchViaSearxng(source.platform, query, pageNo);
+    const viaSearxng = await searchViaSearxng(source.platform, query, pageNo, signal);
     if (viaSearxng !== null) return viaSearxng;
     throw new Error("skipped in API-only mode (ANYSTL_NO_BROWSER=1)");
+  }
+
+  // When SearXNG mode is enabled, try SearXNG first for bot-checked browser sites so we
+  // return fast results without waiting on Cloudflare challenges, falling back to browser
+  // scraping if SearXNG returns empty or errors.
+  let searxAttempted = false;
+  if (source.needsBrowser && searxActive && supportsSearxng(source.platform)) {
+    searxAttempted = true;
+    try {
+      const viaSearxng = await searchViaSearxng(source.platform, query, pageNo, signal);
+      if (viaSearxng && viaSearxng.length > 0) return viaSearxng;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+    }
   }
 
   try {
     return await withPage((page) => source.search(page, query, pageNo));
   } catch (err) {
-    if (source.needsBrowser && searxngBaseUrl() && supportsSearxng(source.platform)) {
-      const viaSearxng = await searchViaSearxng(source.platform, query, pageNo).catch(() => null);
+    if (!searxAttempted && !signal?.aborted && source.needsBrowser && searxActive && supportsSearxng(source.platform)) {
+      const viaSearxng = await searchViaSearxng(source.platform, query, pageNo, signal).catch(() => null);
       if (viaSearxng !== null) return viaSearxng;
     }
     throw err;
   }
+}
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted) || (err instanceof Error && err.name === "AbortError");
+}
+
+function closePageBounded(page: Page | undefined): Promise<void> {
+  if (!page) return Promise.resolve();
+  return Promise.race([
+    page.close().catch(() => {}),
+    new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+  ]);
 }
 
 /** Runs tasks in parallel, opening a page only when required by the task. */
@@ -140,34 +175,38 @@ async function runAll(
   task: (source: Source, withPage: WithPage) => Promise<ModelResult[]>,
   sources: Source[],
   onSettled?: (platform: Platform, result: PromiseSettledResult<ModelResult[]>, check?: SiteCheck) => void,
+  signal?: AbortSignal,
 ): Promise<Array<{ platform: Platform; result: PromiseSettledResult<ModelResult[]> }>> {
   let sharedContext: ReturnType<typeof getSharedContext> | undefined;
   const settled = await Promise.allSettled(
     sources.map(async (source) => {
+      if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
       const state = breaker.get(source.platform);
       const remaining = (state?.openUntil ?? 0) - Date.now();
       const skipped = remaining > 0
         ? new Error(`skipped for ${Math.ceil(remaining / 60_000)} min, the site keeps blocking automated searches`)
         : null;
       // A blocked scraper shouldn't prevent its independent API or SearXNG fallback from recovering.
-      const hasApiPath = !!source.searchApi || (searxngBaseUrl() !== null && supportsSearxng(source.platform));
+      const hasApiPath = !!source.searchApi || (isSearxngActive() && supportsSearxng(source.platform));
       if (skipped && (!hasApiPath || kind === "featured")) {
         onSettled?.(source.platform, { status: "rejected", reason: skipped });
         throw skipped;
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
       const workState: { page?: Page; finished: boolean } = { finished: false };
       const timeout = () => new Error("timed out, try again");
       const withPage: WithPage = async (work) => {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         if (skipped) throw skipped;
         if (source.needsBrowser) {
           if (workState.finished) throw timeout();
           const context = await (source.headful ? getHeadfulContext() : (sharedContext ??= getSharedContext()));
-          if (workState.finished) throw timeout();
+          if (workState.finished || signal?.aborted) throw signal?.aborted ? new DOMException("Aborted", "AbortError") : timeout();
           const opened = await context.newPage();
-          if (workState.finished) {
-            await opened.close().catch(() => {});
-            throw timeout();
+          if (workState.finished || signal?.aborted) {
+            await closePageBounded(opened);
+            throw signal?.aborted ? new DOMException("Aborted", "AbortError") : timeout();
           }
           workState.page = opened;
         }
@@ -177,17 +216,31 @@ async function runAll(
 
       const started = Date.now();
       try {
-        const results = await Promise.race([
+        const racers: Array<Promise<ModelResult[]>> = [
           task(source, withPage),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(timeout()), SOURCE_TIMEOUT_MS);
           }),
-        ]);
+        ];
+        if (signal) {
+          racers.push(
+            new Promise<never>((_, reject) => {
+              onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+              if (signal.aborted) onAbort();
+              else signal.addEventListener("abort", onAbort, { once: true });
+            }),
+          );
+        }
+        const results = await Promise.race(racers);
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         if (!skipped) breaker.delete(source.platform);
         const check = recordOutcome(source.platform, kind, Date.now() - started, { results });
         onSettled?.(source.platform, { status: "fulfilled", value: results }, check);
         return results;
       } catch (err) {
+        if (isAbortError(err, signal)) {
+          throw err;
+        }
         if (err === skipped && skipped) {
           onSettled?.(source.platform, { status: "rejected", reason: skipped });
           throw skipped;
@@ -205,8 +258,9 @@ async function runAll(
       } finally {
         workState.finished = true;
         clearTimeout(timer);
-        // Closing the page also stops a timed-out scrape that's still running.
-        await workState.page?.close().catch(() => {});
+        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+        // Closing the page also stops a timed-out or cancelled scrape that's still running.
+        await closePageBounded(workState.page);
       }
     }),
   );
@@ -262,20 +316,28 @@ export async function searchStream(
   pageNo: number,
   platforms: Platform[] | undefined,
   onSource: (outcome: SourceOutcome) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const sources = searchSources(platforms);
-  await runAll("search", (source, withPage) => searchSource(source, withPage, query, pageNo), sources, (platform, result) => {
-    if (result.status === "fulfilled") {
-      onSource({
-        platform,
-        // Kept in the site's own order; the client ranks across sites.
-        results: mergeUnique([result.value]),
-        status: result.value.length === 0 ? "empty" : "ok",
-      });
-    } else {
-      onSource({ platform, results: [], status: "failed", error: errorMessage(platform, result.reason) });
-    }
-  });
+  await runAll(
+    "search",
+    (source, withPage) => searchSource(source, withPage, query, pageNo, signal),
+    sources,
+    (platform, result) => {
+      if (signal?.aborted) return;
+      if (result.status === "fulfilled") {
+        onSource({
+          platform,
+          // Kept in the site's own order; the client ranks across sites.
+          results: mergeUnique([result.value]),
+          status: result.value.length === 0 ? "empty" : "ok",
+        });
+      } else {
+        onSource({ platform, results: [], status: "failed", error: errorMessage(platform, result.reason) });
+      }
+    },
+    signal,
+  );
 }
 
 /** A query every site has plenty of results for. */

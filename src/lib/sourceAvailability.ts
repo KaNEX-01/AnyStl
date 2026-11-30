@@ -1,6 +1,6 @@
 // Server-side only: send the list of available platforms, never credentials.
 import { PLATFORM_ORDER, PLATFORMS } from "./platforms";
-import { searxngBaseUrl, supportsSearxng } from "./scrapers/searxng";
+import { isSearxngActive, supportsSearxng } from "./scrapers/searxng";
 import type { Platform } from "./types";
 
 export function cults3dCredentials() {
@@ -28,11 +28,11 @@ function hasDirectApi(platform: Platform): boolean {
   if (!PLATFORMS[platform].browser) return true;
   if (platform === "thingiverse" && process.env.THINGIVERSE_ACCESS_TOKEN?.trim()) return true;
   if (platform === "cgtrader" && process.env.CGTRADER_ACCESS_TOKEN?.trim()) return true;
-  return searxngBaseUrl() !== null && supportsSearxng(platform);
+  return isSearxngActive() && supportsSearxng(platform);
 }
 
 export function availableSearchPlatforms() {
-  const cults3d = cults3dCredentials() !== null || searxngBaseUrl() !== null;
+  const cults3d = cults3dCredentials() !== null || isSearxngActive();
   const traceparts = tracePartsConfig() !== null;
   const apiOnly = noBrowserMode();
   return PLATFORM_ORDER.filter((p) => {

@@ -31,47 +31,41 @@ export default function SettingsPage() {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [searxngUrlDraft, setSearxngUrlDraft] = useState<string | null>(null);
-  const [searxngExpanded, setSearxngExpanded] = useState(false);
   const [searxngTesting, setSearxngTesting] = useState(false);
   const [searxngTestResult, setSearxngTestResult] = useState<{ ok: boolean; message: string } | null>(null);
 
   const effectiveSearxngUrl = searxngUrlDraft ?? settings.searxngUrl;
-  const showSearxngConfig = settings.searxngEnabled || searxngExpanded;
 
   const toggleSearxng = async () => {
     setStatus(null);
     setSearxngTestResult(null);
-    if (settings.searxngEnabled) {
-      setBusy(true);
-      try {
-        await updateSettings({ searxngEnabled: false });
-        setSearxngExpanded(false);
-        router.refresh();
-        setStatus("SearXNG fallback disabled.");
-      } catch (err) {
-        setStatus(err instanceof Error ? err.message : "Could not disable SearXNG.");
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-
-    const candidate = normalizeSearxngUrl(effectiveSearxngUrl);
-    if (!candidate) {
-      setSearxngExpanded(true);
-      setStatus("Enter your SearXNG instance URL below and click Save to enable it.");
+    const next = !settings.searxngEnabled;
+    const candidate = effectiveSearxngUrl.trim() ? normalizeSearxngUrl(effectiveSearxngUrl) : "";
+    if (next && candidate === null) {
+      setSearxngTestResult({
+        ok: false,
+        message: "Custom URL is invalid. Clear it for automatic public instances or enter a valid http:// or https:// URL.",
+      });
       return;
     }
 
     setBusy(true);
     try {
-      await updateSettings({ searxngEnabled: true, searxngUrl: candidate });
-      setSearxngUrlDraft(null);
-      setSearxngExpanded(true);
+      await updateSettings({
+        searxngEnabled: next,
+        ...(next && candidate ? { searxngUrl: candidate } : {}),
+      });
+      if (next && candidate) setSearxngUrlDraft(null);
       router.refresh();
-      setStatus(`SearXNG fallback enabled (${candidate}).`);
+      setStatus(
+        next
+          ? candidate
+            ? `SearXNG mode enabled (${candidate}).`
+            : "SearXNG mode enabled using automatic public instances."
+          : "SearXNG mode disabled.",
+      );
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Could not enable SearXNG.");
+      setStatus(err instanceof Error ? err.message : "Could not update SearXNG setting.");
     } finally {
       setBusy(false);
     }
@@ -82,10 +76,10 @@ export default function SettingsPage() {
     setStatus(null);
     setSearxngTestResult(null);
     const normalized = normalizeSearxngUrl(effectiveSearxngUrl);
-    if (normalized === null || normalized === "") {
+    if (normalized === null) {
       setSearxngTestResult({
         ok: false,
-        message: "Enter a valid http:// or https:// SearXNG URL (for example http://127.0.0.1:8888).",
+        message: "Enter a valid http:// or https:// SearXNG URL, or leave blank to use automatic public instances.",
       });
       return;
     }
@@ -93,9 +87,12 @@ export default function SettingsPage() {
     try {
       await updateSettings({ searxngEnabled: true, searxngUrl: normalized });
       setSearxngUrlDraft(null);
-      setSearxngExpanded(true);
       router.refresh();
-      setStatus(`SearXNG fallback enabled (${normalized}).`);
+      setStatus(
+        normalized
+          ? `SearXNG custom instance saved (${normalized}).`
+          : "SearXNG switched to automatic public instances.",
+      );
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "Could not save SearXNG settings.");
     } finally {
@@ -105,11 +102,12 @@ export default function SettingsPage() {
 
   const testSearxng = async () => {
     setSearxngTestResult(null);
-    const normalized = normalizeSearxngUrl(effectiveSearxngUrl);
-    if (!normalized) {
+    const trimmed = effectiveSearxngUrl.trim();
+    const normalized = trimmed ? normalizeSearxngUrl(trimmed) : "";
+    if (trimmed && !normalized) {
       setSearxngTestResult({
         ok: false,
-        message: "Enter a valid http:// or https:// URL first.",
+        message: "Enter a valid http:// or https:// URL, or leave blank to test automatic public instances.",
       });
       return;
     }
@@ -118,13 +116,21 @@ export default function SettingsPage() {
       const res = await fetch("/api/settings/searxng-test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: normalized }),
+        body: JSON.stringify({ url: normalized || "" }),
       });
-      const data = (await res.json()) as { ok?: boolean; count?: number; error?: string };
+      const data = (await res.json()) as {
+        ok?: boolean;
+        count?: number;
+        instance?: string;
+        mode?: "json" | "html";
+        error?: string;
+      };
       if (data.ok) {
+        const modeLabel = data.mode === "html" ? "HTML" : "JSON";
+        const hostLabel = data.instance ? ` via ${data.instance}` : "";
         setSearxngTestResult({
           ok: true,
-          message: `Connected! SearXNG returned ${data.count ?? 0} JSON results.`,
+          message: `Connected${hostLabel} (${modeLabel}) — returned ${data.count ?? 0} results.`,
         });
       } else {
         setSearxngTestResult({
@@ -275,7 +281,7 @@ export default function SettingsPage() {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-semibold text-spool-text">SearXNG Fallback (Optional)</h2>
+              <h2 className="text-lg font-semibold text-spool-text">SearXNG Mode</h2>
               <span
                 className={`rounded-full px-2 py-0.5 font-mono text-[10px] ${
                   loaded && settings.searxngEnabled
@@ -283,13 +289,17 @@ export default function SettingsPage() {
                     : "bg-spool-chip text-spool-dim"
                 }`}
               >
-                {loaded && settings.searxngEnabled ? "Enabled" : "Off by default"}
+                {loaded && settings.searxngEnabled
+                  ? settings.searxngUrl
+                    ? "Custom URL"
+                    : "Auto"
+                  : "Off"}
               </span>
             </div>
             <p className="mt-1 text-sm text-spool-muted">
-              Disabled by default. Optionally connect a self-hosted SearXNG JSON instance to unlock{" "}
-              <strong>Cults3D</strong> without an API key and act as a fallback when a bot-checked site blocks automated
-              searches.
+              Flip on anytime (also available directly next to the search bar) to unlock{" "}
+              <strong>Cults3D</strong> without an API key and speed up bot-checked sites. Works out of the box with
+              automatic public instances — or enter your own self-hosted URL below.
             </p>
           </div>
           <button
@@ -298,13 +308,13 @@ export default function SettingsPage() {
             aria-checked={loaded && settings.searxngEnabled}
             disabled={busy || !loaded}
             onClick={toggleSearxng}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-60 ${
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors disabled:opacity-60 ${
               loaded && settings.searxngEnabled
                 ? "border-spool-accent bg-spool-accent"
                 : "border-spool-line bg-spool-well"
             }`}
           >
-            <span className="sr-only">Enable SearXNG fallback</span>
+            <span className="sr-only">Enable SearXNG mode</span>
             <span
               className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
                 loaded && settings.searxngEnabled ? "translate-x-5" : "translate-x-1"
@@ -313,14 +323,14 @@ export default function SettingsPage() {
           </button>
         </div>
 
-        {showSearxngConfig && (
+        {loaded && settings.searxngEnabled && (
           <form onSubmit={saveSearxng} className="flex flex-col gap-3 border-t border-spool-line-soft pt-3">
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="searxng-url"
                 className="font-mono text-[11px] uppercase tracking-wide text-spool-dim"
               >
-                SearXNG instance URL
+                Custom SearXNG instance URL (optional)
               </label>
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -328,7 +338,7 @@ export default function SettingsPage() {
                   type="url"
                   value={effectiveSearxngUrl}
                   onChange={(e) => setSearxngUrlDraft(e.target.value)}
-                  placeholder="http://127.0.0.1:8888"
+                  placeholder="Leave blank for automatic public instances (or e.g. http://127.0.0.1:8888)"
                   className="h-9 flex-1 rounded-xl border border-spool-line bg-spool-well px-3 font-mono text-xs text-spool-text placeholder:text-spool-dim focus:border-spool-accent focus:outline-none"
                 />
                 <div className="flex gap-2">
@@ -345,14 +355,14 @@ export default function SettingsPage() {
                     disabled={busy}
                     className="inline-flex h-9 items-center rounded-xl bg-spool-accent px-4 text-xs font-semibold text-spool-side transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
-                    Save & Enable
+                    {effectiveSearxngUrl.trim() ? "Save URL" : "Use Auto"}
                   </button>
                 </div>
               </div>
               <p className="text-xs text-spool-dim">
-                Make sure <code className="font-mono text-spool-muted">json</code> is enabled under{" "}
-                <code className="font-mono text-spool-muted">search.formats</code> in your SearXNG{" "}
-                <code className="font-mono text-spool-muted">settings.yml</code>.
+                Blank uses automatic public SearXNG instances with failover. For a self-hosted instance, enabling{" "}
+                <code className="font-mono text-spool-muted">json</code> under{" "}
+                <code className="font-mono text-spool-muted">search.formats</code> gives the richest thumbnails.
               </p>
             </div>
             {searxngTestResult && (
