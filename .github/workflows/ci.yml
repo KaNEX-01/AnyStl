@@ -6,6 +6,9 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   web-and-plugin:
     runs-on: ubuntu-24.04
@@ -25,8 +28,14 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Verify dependency supply-chain policy
+        run: npm run check:deps
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Audit dependencies (high/critical)
+        run: npm audit --audit-level=high
 
       - name: Typecheck
         run: npx tsc --noEmit

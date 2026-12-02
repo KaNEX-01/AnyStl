@@ -27,8 +27,8 @@ Write-Host "Using Node.js $nodeVer ($nodeBin)" -ForegroundColor Green
 
 # 2. Install npm dependencies (includes Electron).
 Write-Host "`n-> Installing npm dependencies..."
-& npm install
-if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
+& npm ci
+if ($LASTEXITCODE -ne 0) { throw "npm ci failed." }
 
 # Ensure Electron runtime binary is downloaded (Electron 45+ downloads on demand).
 $electronPathTxt = Join-Path $Root "node_modules\electron\path.txt"

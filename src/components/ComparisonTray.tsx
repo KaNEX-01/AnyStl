@@ -22,7 +22,6 @@ function ComparePhoto({ sources }: { sources: string[] }) {
     <div className="flex aspect-[4/3] items-center justify-center overflow-hidden rounded-xl bg-spool-well text-xs text-spool-muted">
       {src ? (
         // Provider images aren't guaranteed to work through Next's optimizer.
-        // eslint-disable-next-line @next/next/no-img-element
         <img src={src} alt="" referrerPolicy="no-referrer" className="h-full w-full object-contain" onError={() => setIndex((n) => n + 1)} />
       ) : "No photo"}
     </div>

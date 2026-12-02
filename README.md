@@ -56,7 +56,7 @@ cd AnyStl
 
 - **Linux App Launcher (`.desktop` entry + `~/.local/bin/anystl`):** `npm run desktop:install-linux` *(requires Node.js 20+)*
 - **Windows App Launcher (Start Menu & Desktop shortcut):** `powershell -ExecutionPolicy Bypass -File desktop\install-windows.ps1 -DesktopShortcut`
-- **Run Desktop App directly from source:** `npm install && npm run desktop:start`
+- **Run Desktop App directly from source:** `npm ci && npm run desktop:start`
 
 ## Supported Sources
 
@@ -94,11 +94,15 @@ Copy `.env.example` to `.env.local` and set only what you need, then restart Any
 <summary><strong>Running tests</strong></summary>
 
 ```bash
+npm run check:deps                         # Supply-chain & lockfile integrity checks
+npx tsc --noEmit && npm run lint           # Typecheck + zero-dep AST lint
 bash scripts/test-apis.sh                  # Offline API & metadata suites
 bash scripts/test-apis.sh --live           # Live API checks
 bash scripts/test-orcaslicer-plugin.sh     # OrcaSlicer plugin tests
 npm run build && npm run smoke             # End-to-end live smoke test
 ```
+
+See [docs/DEPENDENCY-POLICY.md](docs/DEPENDENCY-POLICY.md) for AnyStl's supply-chain and minimal-dependency policy.
 
 </details>
 

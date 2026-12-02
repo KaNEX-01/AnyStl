@@ -12,7 +12,7 @@ fi
 
 if [ ! -x "$ROOT/node_modules/.bin/electron" ]; then
   echo "→ Installing npm dependencies (including Electron)..."
-  npm install
+  npm ci
 fi
 
 if [ ! -f "$ROOT/node_modules/electron/path.txt" ]; then

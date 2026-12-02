@@ -34,6 +34,7 @@ jobs:
 
       - name: Install npm dependencies & prepare standalone Next.js bundle
         run: |
+          npm run check:deps
           npm ci
           npm run build
           npm run desktop:prepare-bundle

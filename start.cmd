@@ -67,13 +67,13 @@ set "PATH=%NODE_BIN%;%PATH%"
 
 if not exist "node_modules\next\dist\bin\next" (
   echo Installing dependencies ^(first run, ~1 min^)...
-  call npm install
+  call npm ci
   if errorlevel 1 goto fail
 )
 
 if not exist "node_modules\playwright\cli.js" (
   echo Playwright missing from node_modules, reinstalling deps...
-  call npm install
+  call npm ci
   if errorlevel 1 goto fail
 )
 

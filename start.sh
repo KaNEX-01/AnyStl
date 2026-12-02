@@ -76,12 +76,12 @@ fi
 
 if [ ! -x node_modules/.bin/next ]; then
   echo "→ Installing dependencies (first run, ~1 min)..."
-  npm install
+  npm ci
 fi
 
 if [ ! -x node_modules/.bin/playwright ]; then
   echo "→ Playwright missing from node_modules, reinstalling deps..."
-  npm install
+  npm ci
 fi
 
 echo "→ Checking Playwright Chromium (used by backend scrapers)..."
